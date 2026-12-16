@@ -70,6 +70,8 @@ pub struct EnvStatus {
     pub python_path: String,
     pub python_ok: bool,
     pub uv_ok: bool,
+    /// 当前选中的数据集（"" = 官方 ClimbMix）
+    pub dataset: String,
     pub shards: usize,
     pub tokenizer_ok: bool,
     pub task_dirs: usize,
@@ -90,15 +92,26 @@ fn has_uv() -> bool {
     c.output().map(|o| o.status.success()).unwrap_or(false)
 }
 
-pub fn probe(project_dir: &Path, base_dir: &Path, python_custom: &str) -> EnvStatus {
+pub fn probe(
+    project_dir: &Path,
+    base_dir: &Path,
+    python_custom: &str,
+    dataset: &str,
+) -> EnvStatus {
     let py = resolve_python(project_dir, python_custom);
     let python_ok = if py.is_absolute() {
         py.is_file()
     } else {
         true
     };
-    let shards = count_files(&base_dir.join("base_data_climbmix"), "parquet");
-    let tok_dir = base_dir.join("tokenizer");
+    let ds = dataset.trim();
+    let data_dir = if ds.is_empty() {
+        base_dir.join("base_data_climbmix")
+    } else {
+        dataset_dir(base_dir, ds)
+    };
+    let shards = count_files(&data_dir, "parquet");
+    let tok_dir = tokenizer_dir_for(base_dir, ds);
     let tokenizer_ok =
         tok_dir.join("tokenizer.pkl").is_file() && tok_dir.join("token_bytes.pt").is_file();
     let task_dirs = subdirs(&base_dir.join("task_data"));
@@ -108,6 +121,7 @@ pub fn probe(project_dir: &Path, base_dir: &Path, python_custom: &str) -> EnvSta
         python_path: py.display().to_string(),
         python_ok,
         uv_ok: has_uv(),
+        dataset: ds.to_string(),
         shards,
         tokenizer_ok,
         task_dirs,
@@ -115,6 +129,91 @@ pub fn probe(project_dir: &Path, base_dir: &Path, python_custom: &str) -> EnvSta
         sft_tags: tags_in(&base_dir.join("chatsft_checkpoints")),
         rl_tags: tags_in(&base_dir.join("chatrl_checkpoints")),
     }
+}
+
+/// 自定义数据集根目录：base_dir/datasets
+pub fn datasets_root(base_dir: &Path) -> PathBuf {
+    base_dir.join("datasets")
+}
+
+/// 某个自定义数据集的目录：base_dir/datasets/<name>
+pub fn dataset_dir(base_dir: &Path, name: &str) -> PathBuf {
+    datasets_root(base_dir).join(name)
+}
+
+/// 词表目录：官方 → base_dir/tokenizer；自定义数据集 → base_dir/tokenizer/<name>
+pub fn tokenizer_dir_for(base_dir: &Path, dataset: &str) -> PathBuf {
+    let d = dataset.trim();
+    if d.is_empty() {
+        base_dir.join("tokenizer")
+    } else {
+        base_dir.join("tokenizer").join(d)
+    }
+}
+
+/// 一个自定义数据集的信息（数据页下拉框 / 状态行用）
+#[derive(Clone)]
+pub struct DatasetInfo {
+    pub name: String,
+    pub chars: usize,
+    pub documents: usize,
+    pub shards: usize,
+    pub tokenizer_ok: bool,
+}
+
+/// 扫 base_dir/datasets 下已导入的数据集（只列带 parquet 分片的目录），按名字排序
+pub fn scan_datasets(base_dir: &Path) -> Vec<DatasetInfo> {
+    let mut out = Vec::new();
+    let Ok(rd) = std::fs::read_dir(datasets_root(base_dir)) else {
+        return out;
+    };
+    for e in rd.flatten() {
+        let path = e.path();
+        if !path.is_dir() {
+            continue;
+        }
+        let name = e.file_name().to_string_lossy().to_string();
+        let shards = count_files(&path, "parquet");
+        if shards == 0 {
+            continue;
+        }
+        let mut chars = 0usize;
+        let mut documents = 0usize;
+        if let Ok(raw) = std::fs::read_to_string(path.join("meta.json")) {
+            if let Ok(v) = serde_json::from_str::<Value>(&raw) {
+                chars = v.get("chars").and_then(|x| x.as_u64()).unwrap_or(0) as usize;
+                documents = v.get("documents").and_then(|x| x.as_u64()).unwrap_or(0) as usize;
+            }
+        }
+        let tok_dir = tokenizer_dir_for(base_dir, &name);
+        let tokenizer_ok =
+            tok_dir.join("tokenizer.pkl").is_file() && tok_dir.join("token_bytes.pt").is_file();
+        out.push(DatasetInfo {
+            name,
+            chars,
+            documents,
+            shards,
+            tokenizer_ok,
+        });
+    }
+    out.sort_by(|a, b| a.name.cmp(&b.name));
+    out
+}
+
+/// 删除一个自定义数据集：datasets/<name> + 它的词表 tokenizer/<name>
+pub fn delete_dataset(base_dir: &Path, name: &str) -> Result<Vec<PathBuf>, String> {
+    let n = name.trim();
+    if n.is_empty() || n.contains('\\') || n.contains('/') || n == "." || n == ".." {
+        return Err(format!("非法数据集名：{name}"));
+    }
+    let mut removed = Vec::new();
+    for dir in [dataset_dir(base_dir, n), tokenizer_dir_for(base_dir, n)] {
+        if dir.exists() {
+            std::fs::remove_dir_all(&dir).map_err(|e| format!("{}：{e}", dir.display()))?;
+            removed.push(dir);
+        }
+    }
+    Ok(removed)
 }
 
 fn count_files(dir: &Path, ext: &str) -> usize {

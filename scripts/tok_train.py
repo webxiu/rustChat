@@ -6,7 +6,7 @@ import os
 import time
 import argparse
 import torch
-from rustchat.tokenizer import RustBPETokenizer
+from rustchat.tokenizer import RustBPETokenizer, tokenizer_dir_for
 from rustchat.common import get_base_dir
 from rustchat.dataset import parquets_iter_batched
 
@@ -52,9 +52,9 @@ train_time = t1 - t0
 print(f"Training time: {train_time:.2f}s")
 
 # -----------------------------------------------------------------------------
-# Save the tokenizer to disk
+# Save the tokenizer to disk（按 RUSTCHAT_DATASET 隔离：官方 base_dir/tokenizer，自定义 base_dir/tokenizer/<name>）
 base_dir = get_base_dir()
-tokenizer_dir = os.path.join(base_dir, "tokenizer")
+tokenizer_dir = tokenizer_dir_for()
 tokenizer.save(tokenizer_dir)
 
 # -----------------------------------------------------------------------------

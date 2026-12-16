@@ -10,6 +10,12 @@
 pub struct DataParams {
     pub num_files: i64,
     pub num_workers: i64,
+    /// 当前选中的数据集："" = 官方 ClimbMix，其余 = base_dir/datasets/<name>
+    pub dataset: String,
+    /// 数据页「训练文件」路径（导入数据集用）
+    pub import_file: String,
+    /// 数据页「训练文本」粘贴内容（导入数据集用）
+    pub import_text: String,
 }
 
 #[derive(Clone)]
@@ -188,6 +194,9 @@ impl Default for Params {
             data: DataParams {
                 num_files: 8,
                 num_workers: 4,
+                dataset: String::new(),
+                import_file: String::new(),
+                import_text: String::new(),
             },
             tok: TokParams {
                 max_chars: 2_000_000_000,
@@ -317,7 +326,16 @@ impl Params {
     /// 当前选中的对话模型也不动（重新挑模型不方便）
     pub fn reset_stages(&mut self) {
         let d = Params::default();
+        // 当前数据集、训练文件、粘贴文本不是脚本参数，重置时不动（与 rustGPT 一致）
+        let (dataset, import_file, import_text) = (
+            self.data.dataset.clone(),
+            self.data.import_file.clone(),
+            self.data.import_text.clone(),
+        );
         self.data = d.data;
+        self.data.dataset = dataset;
+        self.data.import_file = import_file;
+        self.data.import_text = import_text;
         self.tok = d.tok;
         self.base = d.base;
         self.eval = d.eval;

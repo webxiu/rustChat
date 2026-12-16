@@ -261,17 +261,23 @@ class RustBPETokenizer:
 # -----------------------------------------------------------------------------
 # rustchat-specific convenience functions
 
-def get_tokenizer():
+def tokenizer_dir_for(dataset=None):
+    """ 词表目录：官方 → base_dir/tokenizer；自定义数据集 → base_dir/tokenizer/<name>。
+    dataset 参数优先，否则取环境变量 RUSTCHAT_DATASET；都空 = 官方。"""
     from rustchat.common import get_base_dir
     base_dir = get_base_dir()
-    tokenizer_dir = os.path.join(base_dir, "tokenizer")
+    name = (dataset if dataset is not None else os.environ.get("RUSTCHAT_DATASET", "")).strip()
+    if name:
+        return os.path.join(base_dir, "tokenizer", name)
+    return os.path.join(base_dir, "tokenizer")
+
+def get_tokenizer(dataset=None):
+    tokenizer_dir = tokenizer_dir_for(dataset)
     return RustBPETokenizer.from_directory(tokenizer_dir)
 
-def get_token_bytes(device="cpu"):
+def get_token_bytes(device="cpu", dataset=None):
     import torch
-    from rustchat.common import get_base_dir
-    base_dir = get_base_dir()
-    tokenizer_dir = os.path.join(base_dir, "tokenizer")
+    tokenizer_dir = tokenizer_dir_for(dataset)
     token_bytes_path = os.path.join(tokenizer_dir, "token_bytes.pt")
     assert os.path.exists(token_bytes_path), f"Token bytes not found at {token_bytes_path}? It gets written by tok_train.py"
     with open(token_bytes_path, "rb") as f:

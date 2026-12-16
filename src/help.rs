@@ -100,8 +100,26 @@ pub fn groups(p: &Params) -> Vec<HelpGroup> {
             ],
         },
         HelpGroup {
-            title: "数据下载（python -m rustchat.dataset）",
+            title: "数据（python -m rustchat.dataset / scripts.prepare_dataset）",
             rows: vec![
+                r(
+                    "RUSTCHAT_DATASET",
+                    "当前数据集",
+                    "默认空 = 官方 ClimbMix",
+                    "非空 = 使用 <缓存>\\datasets\\<名字> 的分片，词表也按 <缓存>\\tokenizer\\<名字> 隔离；所有 Python 子进程统一带上；训练得到的 checkpoint meta 会记录它，评估/对话自动对齐",
+                ),
+                r(
+                    "prepare_dataset",
+                    "导入数据集",
+                    "选择文件或输入文本时启用",
+                    "把文本文件（自动探测 UTF-8 / GBK / Big5）或粘贴文本转成 parquet 分片（shard_00000 train / shard_00001 val）、input.txt、meta.json，写到 datasets\\<名字>；文件与文本都为空时主按钮改为下载官方数据",
+                ),
+                r(
+                    "命名规则",
+                    "数据集名",
+                    "",
+                    "文件 = 文件名__内容sha256前10位；粘贴文本 = 文本_内容sha256前6位_YYYY-MM-DD HH_MM_SS（与 rustGPT 一致）；下拉框可选，自定义项行尾 × 可删除（同时删对应词表）",
+                ),
                 r(
                     "-n / num-files",
                     "下载分片数",

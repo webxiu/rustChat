@@ -17,6 +17,19 @@ fn kv(ui: &mut egui::Ui, key: &str, val: &str, color: egui::Color32) {
     });
 }
 
+/// 千分位计数（1234567 → 1,234,567）
+fn human(n: usize) -> String {
+    let s = n.to_string();
+    let mut out = String::with_capacity(s.len() + s.len() / 3);
+    for (i, c) in s.chars().enumerate() {
+        if i > 0 && (s.len() - i) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
 impl App {
     /* ---------------- 环境 ---------------- */
 
@@ -339,6 +352,16 @@ impl App {
         );
         kv(
             ui,
+            "当前数据集：",
+            if e.dataset.trim().is_empty() {
+                "官方数据（ClimbMix）"
+            } else {
+                e.dataset.as_str()
+            },
+            theme::MUTED,
+        );
+        kv(
+            ui,
             "数据分片：",
             &format!("{} 个 parquet", e.shards),
             if e.shards > 0 { theme::OK } else { theme::WARN },
@@ -403,7 +426,190 @@ impl App {
     /* ---------------- 数据 ---------------- */
 
     pub(crate) fn ui_tab_data(&mut self, ui: &mut egui::Ui) {
-        theme::card(ui, "1", "下载预训练数据 ClimbMix", |ui| {
+        theme::card(ui, "1", "训练数据", |ui| {
+            // --- 数据集下拉（官方 ClimbMix + 自定义导入的；自定义行尾 × 可删）---
+            let selected_ds = self.params.data.dataset.clone();
+            let sel_label = if selected_ds.trim().is_empty() {
+                "官方数据（ClimbMix）".to_string()
+            } else {
+                selected_ds.clone()
+            };
+            let mut pick_ds: Option<String> = None;
+            let mut ask_del: Option<String> = None;
+            let datasets = self.datasets.clone();
+            let busy = self.busy();
+            let combo_w = (ui.available_width() - 16.0).max(160.0);
+            theme::dropdown_ui(ui, &sel_label, combo_w, |ui| {
+                if ui
+                    .add(egui::Button::selectable(
+                        selected_ds.trim().is_empty(),
+                        RichText::new("官方数据（ClimbMix）").size(14.0),
+                    ))
+                    .clicked()
+                {
+                    pick_ds = Some(String::new());
+                    ui.close();
+                }
+                for d in &datasets {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 4.0;
+                        let btn_w = 20.0;
+                        let name_w = (ui.available_width() - theme::scroll_reserve(ui) - btn_w - 4.0)
+                            .max(80.0);
+                        let is_sel = selected_ds == d.name;
+                        let picked = ui
+                            .allocate_ui_with_layout(
+                                egui::Vec2::new(name_w, 22.0),
+                                egui::Layout::left_to_right(egui::Align::Center),
+                                |ui| {
+                                    ui.add(egui::Button::selectable(
+                                        is_sel,
+                                        RichText::new(&d.name).size(13.5),
+                                    ))
+                                    .clicked()
+                                },
+                            )
+                            .inner;
+                        if picked {
+                            pick_ds = Some(d.name.clone());
+                            ui.close();
+                        }
+                        let del = ui
+                            .add_enabled(
+                                !busy,
+                                egui::Button::new(
+                                    RichText::new("×").color(theme::ERR).size(15.0),
+                                )
+                                .frame(false)
+                                .min_size(egui::Vec2::new(btn_w, btn_w)),
+                            )
+                            .on_hover_text("删除数据集（datasets 目录 + 对应词表）");
+                        if del.clicked() {
+                            ask_del = Some(d.name.clone());
+                            ui.close();
+                        }
+                    });
+                }
+            });
+            if let Some(v) = pick_ds {
+                self.params.data.dataset = v;
+                self.refresh_env();
+            }
+            if let Some(n) = ask_del {
+                self.del_dataset = Some(n);
+            }
+
+            // --- 当前数据集状态 ---
+            let cur = self.params.data.dataset.trim().to_string();
+            if cur.is_empty() {
+                let st = format!(
+                    "已缓存 {} 个数据分片（{}）",
+                    self.env_status.shards,
+                    self.base_dir.join("base_data_climbmix").display()
+                );
+                theme::note(
+                    ui,
+                    &st,
+                    if self.env_status.shards > 0 {
+                        theme::MUTED
+                    } else {
+                        theme::WARN
+                    },
+                );
+            } else if let Some(d) = self.datasets.iter().find(|d| d.name == cur) {
+                let st = format!(
+                    "{} 字符 / {} 文档 · {} 个分片 · 词表 {}",
+                    human(d.chars),
+                    human(d.documents),
+                    d.shards,
+                    if d.tokenizer_ok {
+                        "已就绪"
+                    } else {
+                        "缺失（需先跑 tok_train 训练本数据集词表）"
+                    }
+                );
+                theme::note(
+                    ui,
+                    &st,
+                    if d.tokenizer_ok {
+                        theme::MUTED
+                    } else {
+                        theme::WARN
+                    },
+                );
+                theme::note(
+                    ui,
+                    &format!(
+                        "目录：{}",
+                        env::dataset_dir(&self.base_dir, &d.name).display()
+                    ),
+                    theme::MUTED,
+                );
+            } else {
+                theme::note(
+                    ui,
+                    &format!(
+                        "目录：{}（缺少 parquet 分片）",
+                        env::dataset_dir(&self.base_dir, &cur).display()
+                    ),
+                    theme::WARN,
+                );
+            }
+
+            // --- 训练文件 ---
+            ui.add_space(4.0);
+            ui.label(RichText::new("训练文件").size(13.0).color(theme::MUTED));
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                ui.spacing_mut().button_padding = egui::Vec2::new(10.0, 4.0);
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.params.data.import_file)
+                        .hint_text("文本文件路径（.txt / .md）")
+                        .desired_width((ui.available_width() - 76.0).max(140.0))
+                        .frame(theme::field_frame()),
+                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui
+                        .add(
+                            egui::Button::new(RichText::new("浏览…").color(theme::MUTED))
+                                .min_size(egui::Vec2::new(64.0, 30.0)),
+                        )
+                        .clicked()
+                    {
+                        if let Some(p) = rfd::FileDialog::new()
+                            .add_filter("文本", &["txt", "md", "text"])
+                            .pick_file()
+                        {
+                            self.params.data.import_file = p.display().to_string();
+                        }
+                    }
+                });
+            });
+
+            // --- 训练文本（粘贴框限高，超了框内滚动）---
+            ui.label(RichText::new("训练文本").size(13.0).color(theme::MUTED));
+            let line_h = ui.text_style_height(&egui::TextStyle::Body);
+            egui::ScrollArea::vertical()
+                .id_salt("paste_scroll")
+                .max_height(line_h * 8.0 + 32.0)
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
+                    ui.add(
+                        egui::TextEdit::multiline(&mut self.params.data.import_text)
+                            .hint_text("直接粘贴一段文本导入为新数据集…")
+                            .desired_rows(4)
+                            .desired_width(ui.available_width())
+                            .frame(theme::field_frame()),
+                    );
+                });
+            theme::note(
+                ui,
+                "命名：文件 = 文件名__内容sha256前10位；文本 = 文本_内容sha256前6位_YYYY-MM-DD HH_MM_SS（与 rustGPT 一致）",
+                theme::MUTED,
+            );
+
+            // --- 官方下载参数 ---
+            ui.add_space(4.0);
             theme::int_row(
                 ui,
                 "data.num_files",
@@ -420,29 +626,28 @@ impl App {
                 1..=16,
                 &mut self.num_drafts,
             );
-            let st = format!(
-                "已缓存 {} 个数据分片（{}）",
-                self.env_status.shards,
-                self.base_dir.join("base_data_climbmix").display()
-            );
-            theme::note(
-                ui,
-                &st,
-                if self.env_status.shards > 0 {
-                    theme::MUTED
-                } else {
-                    theme::WARN
-                },
-            );
             theme::note(
                 ui,
                 "num-files = -1 会下载全量 6542 个训练分片（官方默认，很占磁盘）；客户端默认 8 供快速体验",
                 theme::MUTED,
             );
             ui.add_space(6.0);
-            if theme::primary(ui, "下载数据", !self.busy()).clicked() {
+            let has_src = !self.params.data.import_file.trim().is_empty()
+                || !self.params.data.import_text.trim().is_empty();
+            if has_src {
+                if theme::primary(ui, "导入数据集", !self.busy()).clicked() {
+                    self.start_stage(Stage::DataImport);
+                }
+            } else if theme::primary(ui, "下载官方数据（ClimbMix）", !self.busy()).clicked() {
+                self.params.data.dataset.clear();
+                self.refresh_env();
                 self.start_stage(Stage::Data);
             }
+            theme::note(
+                ui,
+                "选择文件或输入文本 → 导入为自定义数据集；都没填 → 下载官方 ClimbMix 数据。词表 / 预训练 / 评估都使用当前选中的数据",
+                theme::MUTED,
+            );
         });
     }
 
@@ -475,8 +680,13 @@ impl App {
                 &mut self.num_drafts,
             );
             let out = format!(
-                "分词器输出：{}（当前：{}）",
-                self.base_dir.join("tokenizer").display(),
+                "分词器输出：{}（当前数据集：{} · {}）",
+                env::tokenizer_dir_for(&self.base_dir, &self.params.data.dataset).display(),
+                if self.params.data.dataset.trim().is_empty() {
+                    "官方 ClimbMix".to_string()
+                } else {
+                    self.params.data.dataset.clone()
+                },
                 if self.env_status.tokenizer_ok { "已就绪" } else { "缺失" }
             );
             theme::note(
@@ -488,7 +698,7 @@ impl App {
                     theme::WARN
                 },
             );
-            theme::note(ui, "需要先下载数据分片；BPE 词表大小要与模型词表一致", theme::MUTED);
+            theme::note(ui, "需要先准备当前数据集的分片；BPE 词表大小要与模型词表一致", theme::MUTED);
             ui.add_space(6.0);
             if theme::primary(ui, "训练分词器", !self.busy()).clicked() {
                 self.start_stage(Stage::TokTrain);

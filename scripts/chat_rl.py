@@ -318,6 +318,7 @@ for step in range(num_steps):
             None, # note: we don't bother to save the optimizer state
             {
                 "model_config": model_config_kwargs,
+                "dataset": meta.get("dataset", ""),
             }
         )
         print(f"✅ Saved model checkpoint to {checkpoint_dir}")

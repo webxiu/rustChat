@@ -29,13 +29,42 @@ DATA_DIR = os.path.join(base_dir, "base_data_climbmix")
 # -----------------------------------------------------------------------------
 # These functions are useful utilities to other modules, can/should be imported
 
+def active_dataset():
+    """ 当前选中的数据集名（环境变量 RUSTCHAT_DATASET）；空/未设 = 官方 ClimbMix """
+    return (os.environ.get("RUSTCHAT_DATASET") or "").strip() or None
+
+def datasets_root():
+    """ 自定义数据集根目录：base_dir/datasets """
+    return os.path.join(base_dir, "datasets")
+
+def data_dir_for(dataset=None):
+    """ dataset 参数优先，否则取 RUSTCHAT_DATASET；都空 = 官方 ClimbMix 目录 """
+    name = (dataset if dataset is not None else os.environ.get("RUSTCHAT_DATASET", "")).strip()
+    if name:
+        return os.path.join(datasets_root(), name)
+    return DATA_DIR
+
 def list_parquet_files(data_dir=None, warn_on_legacy=False):
     """ Looks into a data dir and returns full paths to all parquet files. """
-    data_dir = DATA_DIR if data_dir is None else data_dir
+    custom = False
+    if data_dir is None:
+        ds = active_dataset()
+        if ds:
+            data_dir = data_dir_for(ds)
+            custom = True
+        else:
+            data_dir = DATA_DIR
+    else:
+        custom = os.path.normcase(os.path.abspath(data_dir)).startswith(
+            os.path.normcase(os.path.abspath(datasets_root()) + os.sep)
+        )
 
     # Legacy-supporting code due to the upgrade from FinewebEdu-100B to ClimbMix-400B
     # This code will eventually be deleted.
     if not os.path.exists(data_dir):
+        if custom:
+            print(f"找不到数据集目录：{data_dir}（先在「数据」页导入数据集）")
+            return []
         if warn_on_legacy:
             print()
             print("=" * 80)
@@ -57,6 +86,8 @@ def list_parquet_files(data_dir=None, warn_on_legacy=False):
         # attempt a fallback to the legacy data directory
         data_dir = os.path.join(base_dir, "base_data")
 
+    if not os.path.exists(data_dir):
+        return []
     parquet_files = sorted([
         f for f in os.listdir(data_dir)
         if f.endswith('.parquet') and not f.endswith('.tmp')

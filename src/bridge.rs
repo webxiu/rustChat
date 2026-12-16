@@ -148,7 +148,7 @@ impl ChatProc {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        for (k, v) in jobs::base_env(base_dir, compile_disable) {
+        for (k, v) in jobs::base_env(base_dir, compile_disable, "") {
             cmd.env(k, v);
         }
         jobs::hide_window(&mut cmd);

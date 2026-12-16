@@ -149,7 +149,10 @@ def main():
     # Load model and tokenizer
     model, tokenizer, meta = load_model("base", device, phase="eval", model_tag=args.model_tag, step=args.step)
     sequence_len = meta["model_config"]["sequence_len"]
-    token_bytes = get_token_bytes(device=device)
+    # 词表与 bpb 数据都按模型训练时的数据集对齐（旧 meta 无 dataset = 官方）
+    dataset = meta.get("dataset") or None
+    os.environ["RUSTCHAT_DATASET"] = dataset or ""
+    token_bytes = get_token_bytes(device=device, dataset=dataset)
     model_name = f"base_model (step {meta['step']})"
     model_slug = f"base_model_{meta['step']:06d}"
 

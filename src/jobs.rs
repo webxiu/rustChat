@@ -17,6 +17,7 @@ use std::time::Duration;
 pub enum Stage {
     Install,
     Data,
+    DataImport,
     TokTrain,
     TokEval,
     BaseTrain,
@@ -33,6 +34,7 @@ impl Stage {
         match self {
             Stage::Install => "安装依赖",
             Stage::Data => "下载数据",
+            Stage::DataImport => "导入数据集",
             Stage::TokTrain => "训练分词器",
             Stage::TokEval => "评测分词器",
             Stage::BaseTrain => "预训练",
@@ -49,6 +51,7 @@ impl Stage {
         match self {
             Stage::Install => "安装依赖中",
             Stage::Data => "下载数据中",
+            Stage::DataImport => "导入数据集中",
             Stage::TokTrain => "训练分词器中",
             Stage::TokEval => "评测分词器中",
             Stage::BaseTrain => "预训练中",
@@ -82,11 +85,13 @@ pub struct RunSpec {
     pub envs: Vec<(String, String)>,
     /// 日志里展示的完整命令
     pub display: String,
+    /// 导入数据集阶段完成后自动选中的新数据集名
+    pub pick: Option<String>,
 }
 
 /// 子进程统一环境：UTF-8 输出（Windows 默认 GBK，banner 会炸）、
-/// 缓存根目录、按需禁用 torch.compile
-pub fn base_env(base_dir: &Path, compile_disable: bool) -> Vec<(String, String)> {
+/// 缓存根目录、当前选中的数据集、按需禁用 torch.compile
+pub fn base_env(base_dir: &Path, compile_disable: bool, dataset: &str) -> Vec<(String, String)> {
     let mut v = vec![
         ("PYTHONIOENCODING".to_string(), "utf-8".to_string()),
         ("PYTHONUTF8".to_string(), "1".to_string()),
@@ -97,6 +102,8 @@ pub fn base_env(base_dir: &Path, compile_disable: bool) -> Vec<(String, String)>
             "RUSTCHAT_BASE_DIR".to_string(),
             base_dir.display().to_string(),
         ),
+        // 空 = 官方 ClimbMix；非空 = base_dir/datasets/<name>
+        ("RUSTCHAT_DATASET".to_string(), dataset.trim().to_string()),
     ];
     if compile_disable {
         v.push(("TORCH_COMPILE_DISABLE".to_string(), "1".to_string()));
@@ -145,7 +152,8 @@ pub fn build_spec(stage: Stage, p: &Params, e: &EnvPaths) -> Result<RunSpec, Str
     let mut program = e.python.display().to_string();
     let mut args: Vec<String> = Vec::new();
     let cwd = e.project_dir.clone();
-    let envs = base_env(&e.base_dir, p.torch_compile_disable);
+    let envs = base_env(&e.base_dir, p.torch_compile_disable, &p.data.dataset);
+    let mut pick: Option<String> = None;
 
     if stage == Stage::Install {
         program = "uv".into();
@@ -172,6 +180,40 @@ pub fn build_spec(stage: Stage, p: &Params, e: &EnvPaths) -> Result<RunSpec, Str
                 args.push("rustchat.dataset".into());
                 push(&mut args, "-n", p.data.num_files);
                 push(&mut args, "-w", p.data.num_workers);
+            }
+            Stage::DataImport => {
+                let path = p.data.import_file.trim();
+                let text = p.data.import_text.as_str();
+                let (name, flag, val) = if !path.is_empty() {
+                    let pb = PathBuf::from(path);
+                    let bytes = std::fs::read(&pb)
+                        .map_err(|e| format!("读取训练文件失败：{}（{e}）", pb.display()))?;
+                    if bytes.is_empty() {
+                        return Err(format!("训练文件是空的：{}", pb.display()));
+                    }
+                    let base = file_base(&pb);
+                    (
+                        auto_dataset_name(&base, &bytes),
+                        "--file".to_string(),
+                        path.to_string(),
+                    )
+                } else if !text.trim().is_empty() {
+                    // 粘贴文本按 UTF-8 落临时文件，命名用原始字节 hash（与 rustGPT 逐字节一致）
+                    let bytes = text.as_bytes();
+                    let name = pasted_dataset_name(bytes);
+                    std::fs::create_dir_all(&e.base_dir)
+                        .map_err(|err| format!("创建缓存目录失败：{}：{err}", e.base_dir.display()))?;
+                    let tmp = e.base_dir.join("import_paste.txt");
+                    std::fs::write(&tmp, bytes)
+                        .map_err(|err| format!("写入粘贴文本失败：{}：{err}", tmp.display()))?;
+                    (name, "--text-file".to_string(), tmp.display().to_string())
+                } else {
+                    return Err("请先选择训练文件，或输入训练文本".into());
+                };
+                args.push("scripts.prepare_dataset".into());
+                push(&mut args, "--name", &name);
+                push(&mut args, &flag, val);
+                pick = Some(name);
             }
             Stage::TokTrain => {
                 args.push("scripts.tok_train".into());
@@ -360,7 +402,115 @@ pub fn build_spec(stage: Stage, p: &Params, e: &EnvPaths) -> Result<RunSpec, Str
         cwd,
         envs,
         display,
+        pick,
     })
+}
+
+/// 文件数据集目录名 = `文件名__内容 sha256 前 10 位`（与 rustGPT 完全同一条规则）
+pub fn auto_dataset_name(base: &str, raw: &[u8]) -> String {
+    format!("{}__{}", sanitize_base(base), &crate::hash::sha256_hex(raw)[..10])
+}
+
+/// 粘贴文本建的数据集目录名：`文本_<内容 sha256 前 6 位>_<导入时间>`，
+/// 时间用本地时间 `YYYY-MM-DD HH_MM_SS`（冒号在 Windows 目录名里非法）
+pub fn pasted_dataset_name(raw: &[u8]) -> String {
+    format!("文本_{}_{}", &crate::hash::sha256_hex(raw)[..6], local_timestamp())
+}
+
+/// 本地时间 `YYYY-MM-DD HH_MM_SS`。Windows 直接调 kernel32 的 GetLocalTime
+#[cfg(windows)]
+fn local_timestamp() -> String {
+    #[repr(C)]
+    struct SystemTime {
+        year: u16,
+        month: u16,
+        day_of_week: u16,
+        day: u16,
+        hour: u16,
+        minute: u16,
+        second: u16,
+        ms: u16,
+    }
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetLocalTime(t: *mut SystemTime);
+    }
+    let mut t = SystemTime {
+        year: 0,
+        month: 0,
+        day_of_week: 0,
+        day: 0,
+        hour: 0,
+        minute: 0,
+        second: 0,
+        ms: 0,
+    };
+    unsafe { GetLocalTime(&mut t) };
+    format!(
+        "{:04}-{:02}-{:02} {:02}_{:02}_{:02}",
+        t.year, t.month, t.day, t.hour, t.minute, t.second
+    )
+}
+
+/// 非 Windows 退回 UTC
+#[cfg(not(windows))]
+fn local_timestamp() -> String {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let (days, rem) = (secs / 86400, secs % 86400);
+    let z = days as i64 + 719468;
+    let era = if z >= 0 { z } else { z - 146096 } / 146097;
+    let doe = (z - era * 146097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let mut y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    if m <= 2 {
+        y += 1;
+    }
+    format!(
+        "{:04}-{:02}-{:02} {:02}_{:02}_{:02}",
+        y,
+        m,
+        d,
+        rem / 3600,
+        (rem % 3600) / 60,
+        rem % 60
+    )
+}
+
+/// 文件名 -> 目录名前缀：去扩展名、非法字符 / 空白换成 `-`、
+/// 掐掉首尾的 `-.`、最长 28 字符（与 rustGPT 同款）
+fn file_base(src: &Path) -> String {
+    sanitize_base(
+        &src.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default(),
+    )
+}
+
+fn sanitize_base(name: &str) -> String {
+    let mut out = String::with_capacity(name.len());
+    for ch in name.chars() {
+        if matches!(ch, '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|') || ch.is_whitespace()
+        {
+            out.push('-');
+        } else {
+            out.push(ch);
+        }
+    }
+    let trimmed: String = out
+        .trim_matches(|c| c == '-' || c == '.')
+        .chars()
+        .take(28)
+        .collect();
+    if trimmed.is_empty() {
+        "data".to_string()
+    } else {
+        trimmed
+    }
 }
 
 /// 进度行解析结果：total=0 表示脚本只输出百分比不输出总步数（SFT）；

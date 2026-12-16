@@ -7,7 +7,7 @@
 //! - 右栏（可拖宽）：多轮对话面板（常驻 Python 桥，模型只加载一次）
 
 use crate::bridge::{ChatEvent, ChatInfo, ChatProc};
-use crate::env::{self, EnvStatus, ModelInfo};
+use crate::env::{self, DatasetInfo, EnvStatus, ModelInfo};
 use crate::help;
 use crate::jobs::{self, JobEvent, Progress, Stage};
 use crate::params::Params;
@@ -89,6 +89,7 @@ pub struct App {
     pub(crate) params: Params,
     pub(crate) env_status: EnvStatus,
     pub(crate) models: Vec<ModelInfo>,
+    pub(crate) datasets: Vec<DatasetInfo>,
     pub(crate) tab: StageTab,
     /// 数字参数框的文本草稿（同 rustGPT：边打边回写，失焦回填真值）
     pub(crate) num_drafts: HashMap<String, String>,
@@ -103,6 +104,10 @@ pub struct App {
     cancel: Arc<AtomicBool>,
     /// 待确认删除的 (source, tag)
     del_target: Option<(String, String)>,
+    /// 待确认删除的数据集名
+    pub(crate) del_dataset: Option<String>,
+    /// 导入数据集完成后要自动选中的新数据集名
+    pending_dataset: Option<String>,
     /// 左栏「连接与环境」卡片是否展开（环境健康时默认收起，把空间留给阶段表单）
     pub(crate) env_open: bool,
     help_open: bool,
@@ -157,6 +162,7 @@ impl App {
             params: Params::default(),
             env_status: EnvStatus::default(),
             models: Vec::new(),
+            datasets: Vec::new(),
             tab: StageTab::Data,
             num_drafts: HashMap::new(),
             log: Vec::new(),
@@ -167,6 +173,8 @@ impl App {
             running: None,
             cancel: Arc::new(AtomicBool::new(false)),
             del_target: None,
+            del_dataset: None,
+            pending_dataset: None,
             env_open: true,
             help_open: false,
             help_pin: 0,
@@ -249,8 +257,25 @@ impl App {
     }
 
     pub(crate) fn refresh_env(&mut self) {
-        self.env_status = env::probe(&self.project_dir, &self.base_dir, &self.params.python_custom);
+        let dataset = self.params.data.dataset.clone();
+        self.env_status = env::probe(
+            &self.project_dir,
+            &self.base_dir,
+            &self.params.python_custom,
+            &dataset,
+        );
         self.models = env::scan_models(&self.base_dir);
+        self.datasets = env::scan_datasets(&self.base_dir);
+        // 选中的自定义数据集不在了（被删 / 换了缓存目录）→ 回退官方数据
+        if !dataset.trim().is_empty() && !self.datasets.iter().any(|d| d.name == dataset.trim()) {
+            self.params.data.dataset.clear();
+            self.env_status = env::probe(
+                &self.project_dir,
+                &self.base_dir,
+                &self.params.python_custom,
+                "",
+            );
+        }
         let cur_ok = self
             .models
             .iter()
@@ -330,6 +355,7 @@ impl App {
         };
         self.cancel.store(false, Ordering::Relaxed);
         self.running = Some(stage);
+        self.pending_dataset = spec.pick.clone();
         if stage.has_curve() {
             self.curve.clear();
             self.progress = (0, 0);
@@ -382,6 +408,16 @@ impl App {
                 }
                 Msg::Finished { ok, what } => {
                     self.running = None;
+                    if ok {
+                        // 导入数据集成功：自动选中新数据集，并清空训练文件 / 粘贴文本
+                        if let Some(name) = self.pending_dataset.take() {
+                            self.params.data.dataset = name;
+                            self.params.data.import_file.clear();
+                            self.params.data.import_text.clear();
+                        }
+                    } else {
+                        self.pending_dataset = None;
+                    }
                     self.refresh_env();
                     if ok {
                         self.line(Level::Ok, &format!("「{}」完成", what));
@@ -617,6 +653,86 @@ impl App {
     }
 
     /* ---------------- 弹窗 ---------------- */
+
+    fn ui_delete_dataset_dialog(&mut self, ctx: &egui::Context) {
+        let Some(name) = self.del_dataset.clone() else {
+            return;
+        };
+        let dir = env::dataset_dir(&self.base_dir, &name);
+        let tok_dir = env::tokenizer_dir_for(&self.base_dir, &name);
+        let is_current = self.params.data.dataset.trim() == name.trim();
+        let mut confirm = false;
+        let mut cancel = false;
+        egui::Window::new("删除确认")
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+            .show(ctx, |ui| {
+                ui.set_max_width(460.0);
+                ui.label(
+                    RichText::new(format!("删除数据集「{name}」？"))
+                        .color(theme::TEXT)
+                        .size(15.0),
+                );
+                ui.add_space(6.0);
+                let body = format!(
+                    "会整个删掉：\n{}\n{}\n（数据集分片、input.txt、meta.json 与对应词表）",
+                    dir.display(),
+                    tok_dir.display()
+                );
+                ui.label(RichText::new(body).color(theme::MUTED).size(13.0));
+                ui.add_space(4.0);
+                ui.label(RichText::new("删掉就找不回来了").color(theme::ERR).size(13.0));
+                if is_current {
+                    ui.label(
+                        RichText::new("这是当前选中的数据集，删除后会切回官方数据（ClimbMix）")
+                            .color(theme::WARN)
+                            .size(13.0),
+                    );
+                }
+                ui.add_space(10.0);
+                ui.horizontal(|ui| {
+                    if ui
+                        .add(
+                            egui::Button::new(RichText::new("删除").color(theme::ERR))
+                                .min_size(egui::Vec2::new(76.0, 30.0)),
+                        )
+                        .clicked()
+                    {
+                        confirm = true;
+                    }
+                    if ui
+                        .add(
+                            egui::Button::new(RichText::new("取消").color(theme::MUTED))
+                                .min_size(egui::Vec2::new(76.0, 30.0)),
+                        )
+                        .clicked()
+                    {
+                        cancel = true;
+                    }
+                });
+            });
+        if confirm {
+            self.del_dataset = None;
+            match env::delete_dataset(&self.base_dir, &name) {
+                Ok(dirs) => {
+                    let list = dirs
+                        .iter()
+                        .map(|d| d.display().to_string())
+                        .collect::<Vec<_>>()
+                        .join("，");
+                    self.line(Level::Ok, &format!("已删除数据集「{name}」：{list}"));
+                }
+                Err(e) => self.line(Level::Err, &format!("删除数据集失败：{e}")),
+            }
+            if is_current {
+                self.params.data.dataset.clear();
+            }
+            self.refresh_env();
+        } else if cancel {
+            self.del_dataset = None;
+        }
+    }
 
     fn ui_delete_dialog(&mut self, ctx: &egui::Context) {
         let Some((source, tag)) = self.del_target.clone() else {
@@ -1335,7 +1451,8 @@ impl App {
             )
             .show(ui, |ui| self.ui_log(ui));
 
-        // 弹窗叠在最上层：先删除确认，再参数说明
+        // 弹窗叠在最上层：先删除确认（数据集 / 模型），再参数说明
+        self.ui_delete_dataset_dialog(ui.ctx());
         self.ui_delete_dialog(ui.ctx());
         self.ui_help(ui.ctx());
     }
@@ -1434,6 +1551,10 @@ mod ui_snapshot_tests {
         h.state_mut().del_target = Some(("sft".into(), "d4".into()));
         save(&mut h, "ui_delete.png");
         h.state_mut().del_target = None;
+
+        h.state_mut().del_dataset = Some("文本_a5d0b6_2026-12-05 12_23_56".into());
+        save(&mut h, "ui_delete_dataset.png");
+        h.state_mut().del_dataset = None;
 
         h.state_mut().help_open = true;
         h.state_mut().help_pin = 4;

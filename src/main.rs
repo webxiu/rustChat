@@ -13,6 +13,7 @@ mod bridge;
 mod env;
 mod forms;
 mod gui;
+mod hash;
 mod help;
 mod jobs;
 mod params;
