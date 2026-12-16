@@ -1,0 +1,28 @@
+[package]
+name = "rustchat"
+version = "0.1.0"
+edition = "2021"
+
+# 可执行文件全小写，避免 rustc 的 non_snake_case 警告；对外显示名统一用 RustChat
+[[bin]]
+name = "rustchat"
+path = "src/main.rs"
+
+[dependencies]
+eframe = "0.38"
+anyhow = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rfd = "0.15"
+
+[dev-dependencies]
+# 界面快照测试（headless 渲染）：cargo test 时可用，不影响正常构建
+egui_kittest = { version = "0.38", features = ["wgpu", "snapshot"] }
+image = { version = "0.25", default-features = false, features = ["png"] }
+
+[profile.dev]
+opt-level = 1
+
+[profile.release]
+opt-level = 3
+lto = "thin"
