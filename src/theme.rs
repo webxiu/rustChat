@@ -132,11 +132,25 @@ pub fn apply_look(ctx: &egui::Context) {
 
 fn apply_fonts(ctx: &egui::Context) {
     let mut fonts = egui::FontDefinitions::default();
+    // 候选按平台分组，循环里第一个 read 成功的就用，所以同平台上排前的优先；
+    // macOS 用 PingFang/Hiragino/STHeiti/Songti（系统自带，无需用户安装），
+    // 末尾再兜一个跨平台常见的 Arial Unicode / Noto CJK。
     for candidate in [
+        // Windows
         "C:/Windows/Fonts/simhei.ttf",
         "C:/Windows/Fonts/NotoSansSC-VF.ttf",
         "C:/Windows/Fonts/STZHONGS.TTF",
         "C:/Windows/Fonts/simsun.ttc",
+        // macOS（PingFang 是 10.11+ 默认中文系统字体）
+        "/System/Library/Fonts/PingFang.ttc",
+        "/System/Library/Fonts/Hiragino Sans GB.ttc",
+        "/System/Library/Fonts/STHeiti Medium.ttc",
+        "/System/Library/Fonts/STHeiti Light.ttc",
+        "/System/Library/Fonts/Supplemental/Songti.ttc",
+        "/Library/Fonts/Arial Unicode.ttf",
+        // Linux 常见 CJK 兜底
+        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+        "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
     ] {
         if let Ok(bytes) = std::fs::read(candidate) {
             fonts.font_data.insert(
