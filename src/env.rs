@@ -151,6 +151,20 @@ pub fn tokenizer_dir_for(base_dir: &Path, dataset: &str) -> PathBuf {
     }
 }
 
+/// 用系统文件管理器打开目录（不存在先创建，避免打开失败）
+pub fn open_dir(path: &Path) -> Result<(), String> {
+    std::fs::create_dir_all(path).map_err(|e| format!("创建目录失败：{}：{e}", path.display()))?;
+    #[cfg(target_os = "windows")]
+    let spawned = std::process::Command::new("explorer").arg(path).spawn();
+    #[cfg(target_os = "macos")]
+    let spawned = std::process::Command::new("open").arg(path).spawn();
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    let spawned = std::process::Command::new("xdg-open").arg(path).spawn();
+    spawned
+        .map(|_| ())
+        .map_err(|e| format!("打开目录失败：{}：{e}", path.display()))
+}
+
 /// 一个自定义数据集的信息（数据页下拉框 / 状态行用）
 #[derive(Clone)]
 pub struct DatasetInfo {

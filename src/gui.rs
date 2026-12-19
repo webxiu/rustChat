@@ -455,7 +455,13 @@ impl App {
                     self.line(Level::Ok, &desc);
                     self.chat_ready = Some(info);
                 }
-                ChatEvent::Token(t) => self.streaming.push_str(&t),
+                ChatEvent::Token(t) => {
+                    // 特殊符号（<|bos|> 之类）不当回复显示；桥进程已过滤，这里再补一道保险
+                    let s = t.trim();
+                    if !(s.starts_with("<|") && s.ends_with("|>")) {
+                        self.streaming.push_str(&t);
+                    }
+                }
                 ChatEvent::Done {
                     tokens,
                     truncated,
@@ -463,7 +469,7 @@ impl App {
                     if self.chat_generating {
                         let text = std::mem::take(&mut self.streaming);
                         let shown = if text.trim().is_empty() {
-                            "（空回复）".to_string()
+                            "（空回复：模型一步就停了，多半是还没学会对话格式——加大 SFT/预训练步数与数据量，或把 temperature 调低再试）".to_string()
                         } else {
                             text
                         };
@@ -807,6 +813,32 @@ impl App {
             self.refresh_env();
         } else if cancel {
             self.del_target = None;
+        }
+    }
+
+    /// 「连接与环境」独立窗口：配置不再每个 tab 重复摆，顶栏「环境」或左栏摘要行「环境…」打开
+    fn ui_env_window(&mut self, ctx: &egui::Context) {
+        if !self.env_open {
+            return;
+        }
+        let mut open = true;
+        egui::Window::new(RichText::new("连接与环境").size(16.0).strong().color(theme::TEXT))
+            .open(&mut open)
+            .default_size(egui::Vec2::new(600.0, 660.0))
+            .min_size(egui::Vec2::new(440.0, 320.0))
+            .collapsible(false)
+            .resizable(true)
+            .show(ctx, |ui| {
+                egui::ScrollArea::vertical()
+                    .id_salt("env_scroll")
+                    .auto_shrink([false; 2])
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        self.ui_env(ui);
+                    });
+            });
+        if !open {
+            self.env_open = false;
         }
     }
 
@@ -1383,6 +1415,10 @@ impl App {
                             self.line(Level::Muted, "环境与模型列表已刷新");
                         }
                         ui.add_space(4.0);
+                        if theme::ghost(ui, "环境").clicked() {
+                            self.env_open = !self.env_open;
+                        }
+                        ui.add_space(4.0);
                         if theme::ghost(ui, "参数说明").clicked() {
                             self.help_open = !self.help_open;
                             if self.help_open {
@@ -1416,7 +1452,7 @@ impl App {
                     scroll = scroll.scroll_offset(egui::Vec2::ZERO);
                 }
                 scroll.show(ui, |ui| {
-                    self.ui_env_collapsible(ui);
+                    self.ui_env_strip(ui);
                     match self.tab {
                         StageTab::Data => self.ui_tab_data(ui),
                         StageTab::Tok => self.ui_tab_tok(ui),
@@ -1451,9 +1487,10 @@ impl App {
             )
             .show(ui, |ui| self.ui_log(ui));
 
-        // 弹窗叠在最上层：先删除确认（数据集 / 模型），再参数说明
+        // 弹窗叠在最上层：先删除确认（数据集 / 模型），再环境窗、参数说明
         self.ui_delete_dataset_dialog(ui.ctx());
         self.ui_delete_dialog(ui.ctx());
+        self.ui_env_window(ui.ctx());
         self.ui_help(ui.ctx());
     }
 }

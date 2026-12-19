@@ -8,6 +8,7 @@ use crate::gui::{App, StageTab};
 use crate::jobs::Stage;
 use crate::theme;
 use eframe::egui::{self, RichText};
+use std::path::PathBuf;
 
 fn kv(ui: &mut egui::Ui, key: &str, val: &str, color: egui::Color32) {
     ui.horizontal_wrapped(|ui| {
@@ -33,94 +34,59 @@ fn human(n: usize) -> String {
 impl App {
     /* ---------------- 环境 ---------------- */
 
-    /// 可折叠的「连接与环境」卡片：标题行常驻，收起时只显示一行健康摘要
-    pub(crate) fn ui_env_collapsible(&mut self, ui: &mut egui::Ui) {
+    /// 左栏顶部一行环境摘要：配置全部收进顶栏「环境」窗口，不再每个 tab 重复摆卡片
+    pub(crate) fn ui_env_strip(&mut self, ui: &mut egui::Ui) {
         egui::Frame::new()
             .fill(theme::CARD)
             .corner_radius(egui::CornerRadius::same(theme::R_CARD))
-            .inner_margin(egui::Margin::same(14))
+            .inner_margin(egui::Margin::symmetric(12, 8))
             .show(ui, |ui| {
-                ui.set_width(ui.available_width());
                 ui.horizontal(|ui| {
-                    egui::Frame::new()
-                        .fill(theme::ACCENT_DIM)
-                        .corner_radius(egui::CornerRadius::same(6))
-                        .inner_margin(egui::Margin::symmetric(8, 2))
-                        .show(ui, |ui| {
-                            ui.label(
-                                RichText::new("0")
-                                    .size(13.0)
-                                    .strong()
-                                    .color(theme::ACCENT),
-                            );
-                        });
-                    ui.label(RichText::new("连接与环境").size(16.0).strong().color(theme::TEXT));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let tip = if self.env_open {
-                            "收起 ▲"
-                        } else {
-                            "展开 ▼"
-                        };
-                        if theme::ghost(ui, tip).clicked() {
-                            self.env_open = !self.env_open;
-                        }
-                    });
-                });
-                if self.env_open {
-                    ui.add_space(12.0);
-                    self.ui_env(ui);
-                } else {
-                    ui.add_space(8.0);
+                    ui.spacing_mut().item_spacing.x = 0.0;
                     let e = self.env_status.clone();
                     let ok = |b: bool| if b { theme::OK } else { theme::ERR };
-                    ui.horizontal_wrapped(|ui| {
-                        ui.spacing_mut().item_spacing.x = 0.0;
-                        let chip = |ui: &mut egui::Ui, k: &str, v: &str, c: egui::Color32| {
-                            ui.label(RichText::new(k).size(12.5).color(theme::MUTED));
-                            ui.label(RichText::new(v).size(12.5).color(c));
-                        };
-                        chip(ui, "rustChat ", if e.project_ok { "有效" } else { "无效" }, ok(e.project_ok));
-                        chip(ui, "  ·  Python ", if e.python_ok { "可用" } else { "缺失" }, ok(e.python_ok));
-                        chip(ui, "  ·  uv ", if e.uv_ok { "可用" } else { "未找到" }, ok(e.uv_ok));
-                    });
-                    ui.horizontal_wrapped(|ui| {
-                        ui.spacing_mut().item_spacing.x = 0.0;
-                        let chip = |ui: &mut egui::Ui, k: &str, v: &str, c: egui::Color32| {
-                            ui.label(RichText::new(k).size(12.5).color(theme::MUTED));
-                            ui.label(RichText::new(v).size(12.5).color(c));
-                        };
-                        chip(
-                            ui,
-                            "数据 ",
-                            &format!("{} 片", e.shards),
-                            if e.shards > 0 { theme::OK } else { theme::WARN },
-                        );
-                        chip(
-                            ui,
-                            "  ·  词表 ",
-                            if e.tokenizer_ok { "已就绪" } else { "缺失" },
-                            if e.tokenizer_ok { theme::OK } else { theme::WARN },
-                        );
-                        ui.label(
-                            RichText::new(format!(
-                                "  ·  模型 base {} / sft {} / rl {}",
-                                e.base_tags, e.sft_tags, e.rl_tags
-                            ))
-                            .size(12.5)
-                            .color(theme::MUTED),
-                        );
-                    });
+                    let chip = |ui: &mut egui::Ui, k: &str, v: &str, c: egui::Color32| {
+                        ui.label(RichText::new(k).size(12.0).color(theme::MUTED));
+                        ui.label(RichText::new(v).size(12.0).color(c));
+                    };
+                    chip(
+                        ui,
+                        "环境 ",
+                        if e.project_ok && e.python_ok {
+                            "就绪"
+                        } else {
+                            "异常"
+                        },
+                        ok(e.project_ok && e.python_ok),
+                    );
+                    chip(
+                        ui,
+                        "  ·  数据 ",
+                        &format!("{} 片", e.shards),
+                        if e.shards > 0 { theme::OK } else { theme::WARN },
+                    );
+                    chip(
+                        ui,
+                        "  ·  词表 ",
+                        if e.tokenizer_ok { "就绪" } else { "缺失" },
+                        if e.tokenizer_ok { theme::OK } else { theme::WARN },
+                    );
                     ui.label(
                         RichText::new(format!(
-                            "缓存：{} · 点「展开 ▼」修改环境 / 安装依赖",
-                            self.base_dir.display()
+                            "  ·  模型 base {} / sft {} / rl {}",
+                            e.base_tags, e.sft_tags, e.rl_tags
                         ))
                         .size(12.0)
                         .color(theme::MUTED),
                     );
-                }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if theme::ghost(ui, "环境…").clicked() {
+                            self.env_open = !self.env_open;
+                        }
+                    });
+                });
             });
-        ui.add_space(12.0);
+        ui.add_space(10.0);
     }
 
     pub(crate) fn apply_env(&mut self) {
@@ -392,6 +358,54 @@ impl App {
                 theme::MUTED
             },
         );
+
+        // --- 目录：数据 / 输出 都能一键打开 ---
+        ui.add_space(6.0);
+        theme::sub_head(ui, "目录（数据 / 输出，点「打开」用资源管理器查看）");
+        let bd = self.base_dir.clone();
+        let rows: Vec<(&str, PathBuf)> = vec![
+            ("数据·官方", bd.join("base_data_climbmix")),
+            ("数据·自定义", env::datasets_root(&bd)),
+            ("词表", env::tokenizer_dir_for(&bd, "")),
+            ("输出·预训练", env::checkpoints_root(&bd, "base")),
+            ("输出·SFT", env::checkpoints_root(&bd, "sft")),
+            ("输出·RL", env::checkpoints_root(&bd, "rl")),
+        ];
+        let mut open_dir: Option<PathBuf> = None;
+        for (label, p) in &rows {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                ui.allocate_ui_with_layout(
+                    egui::Vec2::new(76.0, 20.0),
+                    egui::Layout::left_to_right(egui::Align::Center),
+                    |ui| {
+                        ui.label(RichText::new(*label).size(12.5).color(theme::MUTED));
+                    },
+                );
+                let pw = (ui.available_width() - 56.0).max(80.0);
+                ui.allocate_ui_with_layout(
+                    egui::Vec2::new(pw, 20.0),
+                    egui::Layout::left_to_right(egui::Align::Center),
+                    |ui| {
+                        ui.label(RichText::new(p.display().to_string()).size(12.0).color(theme::TEXT));
+                    },
+                );
+                if ui
+                    .add(
+                        egui::Button::new(RichText::new("打开").color(theme::ACCENT))
+                            .min_size(egui::Vec2::new(48.0, 24.0)),
+                    )
+                    .clicked()
+                {
+                    open_dir = Some(p.clone());
+                }
+            });
+        }
+        if let Some(p) = open_dir {
+            if let Err(msg) = env::open_dir(&p) {
+                self.line(theme::Level::Err, &msg);
+            }
+        }
     }
 
     /* ---------------- 阶段标签栏 ---------------- */
@@ -501,6 +515,27 @@ impl App {
 
             // --- 当前数据集状态 ---
             let cur = self.params.data.dataset.trim().to_string();
+            let bd = self.base_dir.clone();
+            let cur_for_dir = cur.clone();
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                let data_dir = if cur_for_dir.is_empty() {
+                    bd.join("base_data_climbmix")
+                } else {
+                    env::dataset_dir(&bd, &cur_for_dir)
+                };
+                if theme::ghost(ui, "打开数据目录").clicked() {
+                    if let Err(msg) = env::open_dir(&data_dir) {
+                        self.line(theme::Level::Err, &msg);
+                    }
+                }
+                let tok_dir = env::tokenizer_dir_for(&bd, &cur_for_dir);
+                if theme::ghost(ui, "打开词表目录").clicked() {
+                    if let Err(msg) = env::open_dir(&tok_dir) {
+                        self.line(theme::Level::Err, &msg);
+                    }
+                }
+            });
             if cur.is_empty() {
                 let st = format!(
                     "已缓存 {} 个数据分片（{}）",
@@ -605,6 +640,11 @@ impl App {
             theme::note(
                 ui,
                 "命名：文件 = 文件名__内容sha256前10位；文本 = 文本_内容sha256前6位_YYYY-MM-DD HH_MM_SS（与 rustGPT 一致）",
+                theme::MUTED,
+            );
+            theme::note(
+                ui,
+                "多份文本想一起训：先合并成一个文件（空行分隔段落）再导入；界面不会自动合并多个数据集，每次导入都是独立一份",
                 theme::MUTED,
             );
 

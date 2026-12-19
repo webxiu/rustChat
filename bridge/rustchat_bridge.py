@@ -77,6 +77,8 @@ def main():
         user_end = tokenizer.encode_special("<|user_end|>")
         assistant_start = tokenizer.encode_special("<|assistant_start|>")
         assistant_end = tokenizer.encode_special("<|assistant_end|>")
+        # 所有特殊符号 id：采样到它们都不回显给界面（玩具模型很容易一上来就采样到 bos / assistant_end）
+        special_ids = set(tokenizer.encode_special(s) for s in tokenizer.get_special_tokens())
 
         model_config = meta.get("model_config", {}) or {}
         emit({
@@ -150,7 +152,12 @@ def main():
                     response_tokens.append(token)
                     ended = True
                     break
+                if token == bos:
+                    # engine 把采样到 bos 当作"说完了"：这里同样停掉，且不把 <|bos|> 当回复回显
+                    break
                 response_tokens.append(token)
+                if token in special_ids:
+                    continue  # 其它特殊符号只进上下文，不发给界面
                 text = tokenizer.decode([token])
                 if text:
                     emit({"type": "token", "text": text})

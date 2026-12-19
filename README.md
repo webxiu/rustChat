@@ -4,7 +4,7 @@ RustChat 是一个独立的桌面应用（Rust + egui / eframe），自带完整
 
 界面分三栏：
 
-- **左栏（固定宽度）**：顶部固定 8 个阶段标签页 + 可折叠的「连接与环境」卡片（健康时默认收起为摘要）+ 各阶段表单
+- **左栏（固定宽度）**：顶部固定 8 个阶段标签页 + 一行环境摘要（点「环境…」打开配置窗）+ 各阶段表单；「连接与环境」配置只在独立窗口里摆一份，不再每个 tab 重复
 - **中栏**：loss 曲线 + 实时运行日志（支持停止任务、清空日志、斑马纹与分级着色）
 - **右栏（可拖宽）**：多轮对话面板（模型选择与删除、步数选择、temperature / top_k / max_tokens、流式输出、Stop / 清空）
 
@@ -17,20 +17,20 @@ cargo run --release
 
 构建产物：`target\release\rustchat.exe`（直接双击运行即可，路径会从 exe 向上查找 `Cargo.toml` 定位项目根目录）。
 
-- 默认工程目录 = 项目根目录（自带 `rustchat/` Python 包、`scripts/`、`tasks/`、`pyproject.toml`），可在「连接与环境」里点「浏览…」修改。
+- 默认工程目录 = 项目根目录（自带 `rustchat/` Python 包、`scripts/`、`tasks/`、`pyproject.toml`），可在顶栏「环境」窗里点「浏览…」修改。
 - 默认缓存目录 = `%USERPROFILE%\.cache\rustChat`（客户端可用 `RUSTCHAT_BASE_DIR` 覆盖；子进程同样通过 `RUSTCHAT_BASE_DIR` 接收该目录）。新缓存是空的，需要按顺序下载数据 / 训练词表 / 训练模型。
 - Python 解析顺序：手填路径 > `<工程>\.venv\Scripts\python.exe`（非 Windows 为 `.venv/bin/python`）> `python`。
-- 首次使用可在「连接与环境」里点「安装依赖（uv sync）」创建项目自带的 `.venv`。
+- 首次使用可在「环境」窗里点「安装依赖（uv sync）」创建项目自带的 `.venv`。
 - 命令行：`rustchat.exe help` 打印简要说明。
 
 ## 使用顺序
 
-界面里从左到右的标签页顺序即推荐顺序：
+界面里从左到右的标签页顺序即推荐顺序（每个页底部的主按钮 = 用当前参数把该阶段跑一遍；再点一次 = 重跑，预训练可用 `resume-from-step` 断点续训）：
 
 | 阶段 | 标签页 | 入口 | 说明 |
 | --- | --- | --- | --- |
-| 安装依赖 | 环境卡片 | `uv sync` | 可勾 `--extra cpu/gpu` 与 `--group dev`，生成项目内 `.venv` |
-| 下载数据 | 数据 | `python -m rustchat.dataset -n N -w W` | 客户端默认只下 8 片供体验（脚本默认 -1 = 全量 6542 片） |
+| 安装依赖 | 环境窗 | `uv sync` | 可勾 `--extra cpu/gpu` 与 `--group dev`，生成项目内 `.venv` |
+| 准备数据 | 数据 | 导入文件/文本 或 `python -m rustchat.dataset -n N -w W` | 导入生成 `datasets\<名字>`；都不填则下载官方 ClimbMix（客户端默认 8 片，脚本默认 -1 = 全量 6542 片） |
 | 训练分词器 | 词表 | `scripts.tok_train` / `scripts.tok_eval` | 输出 `<base>/tokenizer` |
 | 预训练 | 预训练 | `scripts.base_train` | 输出 `<base>/base_checkpoints/<model_tag 或 d{depth}>` |
 | 基础评估 | 评估 | `scripts.base_eval` | core / bpb / sample 三种模式可分别勾选 |
@@ -40,7 +40,31 @@ cargo run --release
 | 推理基准 | 基准 | `scripts.infer_bench` | **只支持 CUDA GPU**（脚本内 `assert device_type == "cuda"`） |
 | 聊天 | 右栏 | `bridge/rustchat_bridge.py` | 加载 base / sft / rl 任意 checkpoint 做多轮对话 |
 
-顶栏按钮：「停止」结束当前子进程；「刷新」重新扫描环境与 checkpoint；「参数说明」弹窗列出所有参数的中文解释与默认值；「重置参数」恢复各阶段默认值（不动环境项与当前对话模型）。
+顶栏按钮：「停止」结束当前子进程；「刷新」重新扫描环境与 checkpoint；「环境」打开连接与环境配置窗（目录、Python、依赖、设备）；「参数说明」弹窗列出所有参数的中文解释与默认值；「重置参数」恢复各阶段默认值（不动环境项与当前对话模型）。
+
+## 数据与目录（一次看懂）
+
+所有产物都在**缓存根目录**下（默认 `%USERPROFILE%\.cache\rustChat`，「环境」窗可改），只分两类：**数据**与**输出**；同一类里有多个产物时就是该目录下的子目录。「环境」窗里每个目录都有「打开」按钮，数据页也有「打开数据目录 / 打开词表目录」。
+
+| 类别 | 目录 | 内容 |
+| --- | --- | --- |
+| 数据 | `base_data_climbmix\` | 官方 ClimbMix 分片（排序最后一片当验证集） |
+| 数据 | `datasets\<数据集名>\` | 自定义导入：`shard_00000.parquet`(train) + `shard_00001.parquet`(val) + `input.txt` + `meta.json` |
+| 数据 | `tokenizer\` 与 `tokenizer\<数据集名>\` | 词表（`tokenizer.pkl` + `token_bytes.pt`），按数据集分开存 |
+| 输出 | `base_checkpoints\<tag>\<step>\` | 预训练 checkpoint（tag 默认 `d{depth}`） |
+| 输出 | `chatsft_checkpoints\<tag>\`、`chatrl_checkpoints\<tag>\` | SFT / RL checkpoint |
+| 输出 | `base_eval\`、`task_data\` 等 | 评估 CSV、评测任务缓存 |
+
+### 数据链路：导入 → 训练 → 直接用
+
+1. **数据**：数据页选文件 / 粘贴文本 → 点「导入数据集」生成 `datasets\<名字>`；两者都不填时主按钮变成「下载官方数据（ClimbMix）」。下拉框切换当前数据集，行尾 `×` 删除（连对应词表一起删）。
+2. **词表**：词表页 `tok_train` 只读当前选中的数据集，官方写 `tokenizer\`，自定义写 `tokenizer\<名字>\`。
+3. **预训练**：`base_train` 用当前数据集分片 + 对应词表训练，checkpoint 的 meta 里记下 `dataset` 名字。
+4. **SFT / RL / 评估 / 对话**：都从 checkpoint meta 读 `dataset`，自动对齐同一份数据与词表，不需要再手动选。
+
+**多份文本 = 多个独立数据集：不会合并，也不会每份文本各训一个模型。** 训练永远只针对下拉框里当前选中的那一个数据集；想把几份文本一起训，先把它们合并成一个文件（或一段文本）再导入；想对比效果，就导入成多个数据集分别训。
+
+训练完成后不用拷任何文件：右栏选 source（base / sft / rl）+ tag + step，点「加载模型」就能直接对话。
 
 ## 架构
 
@@ -53,8 +77,8 @@ rustChat/
 │  ├─ jobs.rs      子进程构建与运行：Stage → 命令行 args，环境变量，流式读 stdout/stderr，进度解析，取消
 │  ├─ bridge.rs    常驻对话桥进程 ChatProc：发送 chat/clear/quit，读取 JSON lines 事件
 │  ├─ theme.rs     紫罗兰配色、样式、卡片/行控件/曲线绘制/日志行/下拉菜单
-│  ├─ forms.rs     环境卡片 + 8 个标签页的表单
-│  ├─ gui.rs       主界面状态、事件循环、三栏布局、删除确认窗、参数说明窗、聊天面板
+│  ├─ forms.rs     环境配置窗内容 + 8 个标签页的表单
+│  ├─ gui.rs       主界面状态、事件循环、三栏布局、删除确认窗、环境窗、参数说明窗、聊天面板
 │  └─ help.rs      「参数说明」窗的数据（全部参数中文说明）
 ├─ rustchat/                自带 Python 包（模型 / 优化器 / 分词器 / 引擎 / 评估 / 数据加载）
 ├─ scripts/                 训练与评测脚本（base_train / base_eval / chat_sft / chat_rl / chat_eval / infer_bench / tok_train / tok_eval）
@@ -125,6 +149,7 @@ rustChat/
 - `chat_rl` 的 `num-samples` 必须是 `device-batch-size` 的整数倍（`num_sampling_steps = num_samples // device_batch_size`）。
 - `infer_bench` 没有 `--device-type` 参数，脚本内 `assert device_type == "cuda"`：界面在非 CUDA 机器上会显示警告，运行会直接失败。
 - 训练时 `--run=dummy` 表示不启用 wandb；填别的名字需要已登录 wandb。
+- 玩具模型（几十/几百步、小数据）对话回复为空或一步就停是**正常现象**：它还没学会对话格式，采样一上来就碰到 `<|assistant_end|>` / `<|bos|>` 这类停止符（界面已不再回显特殊符号，空回复会给出提示）。想看到像样回复：加大预训练 / SFT 步数与数据量，或先把 temperature 调到 0 贪心看看。
 - Windows 上 `python` 容易被微软商店占位，请使用项目自带 `.venv\Scripts\python.exe` 或在界面里手填自定义 Python 路径。
 - 各脚本参数**实际以 `scripts/` 内代码为准**。
 
@@ -140,7 +165,7 @@ $env:SHOT_DIR="E:\develop\.qtmp"; cargo test --release snapshot -- --nocapture
 $env:RUSTCHAT_E2E="1"; cargo test --release e2e_ -- --nocapture --test-threads=1
 ```
 
-- `snapshot_main_ui`：用 egui_kittest + wgpu 离屏渲染 数据 / 预训练 / SFT / RL / 基准 / 环境展开 / 对话气泡 / 删除确认 / 参数说明 等页面并保存 PNG（未设置 `SHOT_DIR` 时自动跳过）。
+- `snapshot_main_ui`：用 egui_kittest + wgpu 离屏渲染 数据 / 预训练 / SFT / RL / 基准 / 环境窗 / 对话气泡 / 删除确认（模型与数据集）/ 参数说明 等页面并保存 PNG（未设置 `SHOT_DIR` 时自动跳过）。
 - `e2e_stage_tok_eval`：通过 `App::start_stage` 真跑 `scripts.tok_eval`，验证 `jobs::run` 子进程、流式日志与退出码。
 - `e2e_chat_bridge`：通过 `App::start_chat_load/send_chat` 真跑常驻对话桥（加载 sft/d4 → 流式 token → done）。
 - 未设置 `RUSTCHAT_E2E=1` 时两个 E2E 用例自动跳过，可直接 `cargo test --release`。
