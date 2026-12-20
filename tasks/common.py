@@ -8,6 +8,8 @@ Example tasks: MMLU, ARC-Easy, ARC-Challenge, GSM8K, HumanEval, SmolTalk.
 import os
 import json
 import random
+import time
+import http.client
 import urllib.request
 
 import numpy as np
@@ -42,6 +44,57 @@ class HubDataset:
         return row
 
 
+def _download_resumable(url, dest, retries=12, timeout=60):
+    """流式下载到 dest：断线自动重试 + HTTP Range 断点续传。
+    先写 <dest>.part，完整下载后再改名；中途失败保留已下部分，重试时接着下。
+    大文件（SmolTalk 单分片 200MB+）在慢速/不稳网络下必需。"""
+    part = dest + ".part"
+    last_err = None
+    for attempt in range(1, retries + 1):
+        try:
+            have = os.path.getsize(part) if os.path.exists(part) else 0
+            req = urllib.request.Request(url)
+            if have > 0:
+                req.add_header("Range", f"bytes={have}-")
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                status = getattr(resp, "status", 200)
+                if have > 0 and status == 206:
+                    mode = "ab"  # 服务器支持续传：从断点追加
+                    total = None
+                    cr = resp.headers.get("Content-Length")
+                    if cr and cr.isdigit():
+                        total = have + int(cr)
+                else:
+                    mode = "wb"  # 从头下（首次或服务器不支持 Range）
+                    total = None
+                    cr = resp.headers.get("Content-Length")
+                    if cr and cr.isdigit():
+                        total = int(cr)
+                with open(part, mode) as f:
+                    while True:
+                        try:
+                            chunk = resp.read(1 << 20)
+                        except http.client.IncompleteRead as e:
+                            if e.partial:
+                                f.write(e.partial)
+                            raise
+                        if not chunk:
+                            break
+                        f.write(chunk)
+            size = os.path.getsize(part)
+            if total is not None and size != total:
+                raise IOError(f"下载不完整：{size} / {total} 字节")
+            os.replace(part, dest)
+            return
+        except Exception as e:
+            last_err = e
+            got = os.path.getsize(part) if os.path.exists(part) else 0
+            print(f"  [下载重试 {attempt}/{retries}] 已获取 {got / 1e6:.1f} MB，出错：{type(e).__name__}: {e}", flush=True)
+            if attempt < retries:
+                time.sleep(min(2 ** attempt, 30))
+    raise RuntimeError(f"下载失败（已重试 {retries} 次）：{url}：{last_err}")
+
+
 def load_hub_dataset(repo_id, subset="default", split="train"):
     """
     Minimal stand-in for HuggingFace datasets.load_dataset(repo_id, subset, split=split).
@@ -60,17 +113,31 @@ def load_hub_dataset(repo_id, subset="default", split="train"):
             # only a single rank acquires the lock and downloads, the others block
             # here and then skip the download because they recheck the manifest
             if not os.path.exists(manifest_path):
-                listing_url = f"https://huggingface.co/api/datasets/{repo_id}/parquet/{subset}/{split}"
-                with urllib.request.urlopen(listing_url) as response:
-                    shard_urls = json.loads(response.read())
+                # 支持 HF 镜像：设置 HF_ENDPOINT=https://hf-mirror.com 即可走镜像下载
+                hf_base = os.environ.get("HF_ENDPOINT", "https://huggingface.co").rstrip("/")
+                listing_url = f"{hf_base}/api/datasets/{repo_id}/parquet/{subset}/{split}"
+                shard_urls = None
+                for attempt in range(1, 6):
+                    try:
+                        with urllib.request.urlopen(listing_url, timeout=30) as response:
+                            shard_urls = json.loads(response.read())
+                        break
+                    except Exception as e:
+                        print(f"  [列表重试 {attempt}/5] 获取分片列表失败：{e}", flush=True)
+                        time.sleep(min(2 ** attempt, 15))
+                if shard_urls is None:
+                    raise RuntimeError(f"获取数据集分片列表失败：{listing_url}")
                 filenames = []
                 for shard_index, shard_url in enumerate(shard_urls):
                     filename = f"{shard_index:05d}.parquet"
-                    print(f"Downloading {shard_url} ...")
-                    with urllib.request.urlopen(shard_url) as response:
-                        content = response.read()
-                    with open(os.path.join(shards_dir, filename), "wb") as f:
-                        f.write(content)
+                    # API 返回的分片地址仍指向 huggingface.co，统一替换成镜像域名
+                    shard_url = shard_url.replace("https://huggingface.co", hf_base)
+                    dest = os.path.join(shards_dir, filename)
+                    if os.path.exists(dest):
+                        print(f"分片已存在，跳过：{filename}")
+                    else:
+                        print(f"Downloading {shard_url} ...")
+                        _download_resumable(shard_url, dest)
                     filenames.append(filename)
                 with open(manifest_path, "w") as f:
                     json.dump(filenames, f)

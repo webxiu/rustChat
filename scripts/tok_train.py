@@ -5,6 +5,10 @@ In the style of GPT-4 tokenizer.
 import os
 import time
 import argparse
+try:  # 引擎端参数默认值总表（唯一来源，见 scripts/config.py；界面跑时以 src/params.rs 为准）
+    from scripts.config import TOK_TRAIN as CFG
+except ImportError:  # 兼容 python scripts/xxx.py 直接运行
+    from config import TOK_TRAIN as CFG
 import torch
 from rustchat.tokenizer import RustBPETokenizer, tokenizer_dir_for
 from rustchat.common import get_base_dir
@@ -14,9 +18,9 @@ from rustchat.dataset import parquets_iter_batched
 # Parse command line arguments
 
 parser = argparse.ArgumentParser(description='Train a BPE tokenizer')
-parser.add_argument('--max-chars', type=int, default=2_000_000_000, help='Maximum characters to train on (default: 2B)')
-parser.add_argument('--doc-cap', type=int, default=10_000, help='Maximum characters per document (default: 10,000)')
-parser.add_argument('--vocab-size', type=int, default=32768, help='Vocabulary size (default: 32768 = 2^15)')
+parser.add_argument('--max-chars', type=int, default=CFG["max_chars"], help='Maximum characters to train on (default: 2B)')
+parser.add_argument('--doc-cap', type=int, default=CFG["doc_cap"], help='Maximum characters per document (default: 10,000)')
+parser.add_argument('--vocab-size', type=int, default=CFG["vocab_size"], help='Vocabulary size (default: 32768 = 2^15)')
 args = parser.parse_args()
 print(f"max_chars: {args.max_chars:,}")
 print(f"doc_cap: {args.doc_cap:,}")

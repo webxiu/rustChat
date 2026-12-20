@@ -17,6 +17,10 @@ torchrun --standalone --nproc_per_node=8 -m scripts.chat_rl -- --run=default
 """
 
 import argparse
+try:  # 引擎端参数默认值总表（唯一来源，见 scripts/config.py；界面跑时以 src/params.rs 为准）
+    from scripts.config import CHAT_RL as CFG
+except ImportError:  # 兼容 python scripts/xxx.py 直接运行
+    from config import CHAT_RL as CFG
 import os
 import itertools
 import wandb
@@ -31,32 +35,32 @@ from tasks.gsm8k import GSM8K
 # CLI arguments
 parser = argparse.ArgumentParser(description="Reinforcement learning on GSM8K")
 # Logging
-parser.add_argument("--run", type=str, default="dummy", help="wandb run name ('dummy' disables wandb logging)")
+parser.add_argument("--run", type=str, default=CFG["run"], help="wandb run name ('dummy' disables wandb logging)")
 # Runtime
-parser.add_argument("--device-type", type=str, default="", help="cuda|cpu|mps (empty = autodetect)")
+parser.add_argument("--device-type", type=str, default=CFG["device_type"], help="cuda|cpu|mps (empty = autodetect)")
 # Model loading
-parser.add_argument("--model-tag", type=str, default=None, help="model tag to load from")
-parser.add_argument("--model-step", type=int, default=None, help="model step to load from")
+parser.add_argument("--model-tag", type=str, default=CFG["model_tag"], help="model tag to load from")
+parser.add_argument("--model-step", type=int, default=CFG["model_step"], help="model step to load from")
 # Training horizon
-parser.add_argument("--num-epochs", type=int, default=1, help="number of epochs over GSM8K")
+parser.add_argument("--num-epochs", type=int, default=CFG["num_epochs"], help="number of epochs over GSM8K")
 # Batch sizes / sampling
-parser.add_argument("--device-batch-size", type=int, default=8, help="max batch size per forward pass")
-parser.add_argument("--examples-per-step", type=int, default=16, help="total examples per optimization step across all ranks")
-parser.add_argument("--num-samples", type=int, default=16, help="number of samples per example/question")
+parser.add_argument("--device-batch-size", type=int, default=CFG["device_batch_size"], help="max batch size per forward pass")
+parser.add_argument("--examples-per-step", type=int, default=CFG["examples_per_step"], help="total examples per optimization step across all ranks")
+parser.add_argument("--num-samples", type=int, default=CFG["num_samples"], help="number of samples per example/question")
 # Generation
-parser.add_argument("--max-new-tokens", type=int, default=256, help="max tokens to generate per sample")
-parser.add_argument("--temperature", type=float, default=1.0, help="sampling temperature")
-parser.add_argument("--top-k", type=int, default=50, help="top-k sampling (0 = disabled)")
+parser.add_argument("--max-new-tokens", type=int, default=CFG["max_new_tokens"], help="max tokens to generate per sample")
+parser.add_argument("--temperature", type=float, default=CFG["temperature"], help="sampling temperature")
+parser.add_argument("--top-k", type=int, default=CFG["top_k"], help="top-k sampling (0 = disabled)")
 # Optimization
-parser.add_argument("--embedding-lr", type=float, default=0.2, help="learning rate for embedding parameters (Adam)")
-parser.add_argument("--unembedding-lr", type=float, default=0.004, help="learning rate for unembedding parameters (Adam)")
-parser.add_argument("--matrix-lr", type=float, default=0.02, help="learning rate for matrix parameters (Muon)")
-parser.add_argument("--weight-decay", type=float, default=0.0, help="weight decay for embedding/unembedding parameters (Adam)")
-parser.add_argument("--init-lr-frac", type=float, default=0.05, help="initial LR as fraction of base LR")
+parser.add_argument("--embedding-lr", type=float, default=CFG["embedding_lr"], help="learning rate for embedding parameters (Adam)")
+parser.add_argument("--unembedding-lr", type=float, default=CFG["unembedding_lr"], help="learning rate for unembedding parameters (Adam)")
+parser.add_argument("--matrix-lr", type=float, default=CFG["matrix_lr"], help="learning rate for matrix parameters (Muon)")
+parser.add_argument("--weight-decay", type=float, default=CFG["weight_decay"], help="weight decay for embedding/unembedding parameters (Adam)")
+parser.add_argument("--init-lr-frac", type=float, default=CFG["init_lr_frac"], help="initial LR as fraction of base LR")
 # Evaluation / checkpointing
-parser.add_argument("--eval-every", type=int, default=60, help="evaluate pass@k every N steps")
-parser.add_argument("--eval-examples", type=int, default=400, help="number of examples for pass@k evaluation")
-parser.add_argument("--save-every", type=int, default=60, help="save checkpoint every N steps")
+parser.add_argument("--eval-every", type=int, default=CFG["eval_every"], help="evaluate pass@k every N steps")
+parser.add_argument("--eval-examples", type=int, default=CFG["eval_examples"], help="number of examples for pass@k evaluation")
+parser.add_argument("--save-every", type=int, default=CFG["save_every"], help="save checkpoint every N steps")
 args = parser.parse_args()
 user_config = vars(args).copy()
 # -----------------------------------------------------------------------------

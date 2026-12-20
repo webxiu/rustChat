@@ -1,10 +1,4 @@
-//! gui.rs —— RustChat 主界面：状态、后台事件、三栏布局、删除确认 / 参数说明窗、聊天面板
-//!
-//! 三栏结构：
-//! - 顶栏：标题、运行状态药丸、停止 / 刷新 / 参数说明 / 重置参数
-//! - 左栏（固定 480）：连接与环境卡片 + 8 个阶段标签页表单（表单在 forms.rs）
-//! - 中栏：loss 曲线 + 实时运行日志
-//! - 右栏（可拖宽）：多轮对话面板（常驻 Python 桥，模型只加载一次）
+//! 主界面：应用状态、后台事件处理、三栏布局、弹窗与聊天面板。
 
 use crate::bridge::{ChatEvent, ChatInfo, ChatProc};
 use crate::env::{self, DatasetInfo, EnvStatus, ModelInfo};
@@ -21,10 +15,11 @@ use std::sync::Arc;
 
 const MAX_LOG_LINES: usize = 2500;
 const LOG_VIEW: usize = 800;
-const SIDE_W: f32 = 480.0;
+const SIDE_W: f32 = 530.0;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum StageTab {
+    Workspace,
     Data,
     Tok,
     Base,
@@ -36,7 +31,8 @@ pub(crate) enum StageTab {
 }
 
 impl StageTab {
-    pub(crate) const ALL: [StageTab; 8] = [
+    pub(crate) const ALL: [StageTab; 9] = [
+        StageTab::Workspace,
         StageTab::Data,
         StageTab::Tok,
         StageTab::Base,
@@ -49,6 +45,7 @@ impl StageTab {
 
     pub(crate) fn label(self) -> &'static str {
         match self {
+            StageTab::Workspace => "工作区",
             StageTab::Data => "数据",
             StageTab::Tok => "词表",
             StageTab::Base => "预训练",
@@ -91,7 +88,7 @@ pub struct App {
     pub(crate) models: Vec<ModelInfo>,
     pub(crate) datasets: Vec<DatasetInfo>,
     pub(crate) tab: StageTab,
-    /// 数字参数框的文本草稿（同 rustGPT：边打边回写，失焦回填真值）
+    /// 数字参数框的文本草稿（边打边回写，失焦回填真值）
     pub(crate) num_drafts: HashMap<String, String>,
 
     // 输出
@@ -108,7 +105,7 @@ pub struct App {
     pub(crate) del_dataset: Option<String>,
     /// 导入数据集完成后要自动选中的新数据集名
     pending_dataset: Option<String>,
-    /// 左栏「连接与环境」卡片是否展开（环境健康时默认收起，把空间留给阶段表单）
+    /// 左栏「连接与环境」卡片是否展开
     pub(crate) env_open: bool,
     help_open: bool,
     help_pin: u8,
@@ -130,7 +127,7 @@ pub struct App {
 
 impl Drop for App {
     fn drop(&mut self) {
-        // 关窗口时收掉常驻对话桥：空闲就礼貌退出，正在生成就直接杀，避免留孤儿 python
+        // 关窗口时收掉常驻对话桥，避免留下孤儿 python 进程
         if let Some(mut c) = self.chat.take() {
             if self.chat_generating {
                 c.kill();
@@ -146,7 +143,7 @@ impl App {
         App::from_ctx(&cc.egui_ctx)
     }
 
-    /// 不依赖 eframe 的初始化（headless 渲染测试也走这里）
+    /// 不依赖 eframe 的初始化（headless 渲染测试也用）
     pub(crate) fn from_ctx(ctx: &egui::Context) -> App {
         theme::apply_style(ctx);
         let (tx, rx) = channel();
@@ -163,7 +160,7 @@ impl App {
             env_status: EnvStatus::default(),
             models: Vec::new(),
             datasets: Vec::new(),
-            tab: StageTab::Data,
+            tab: StageTab::Workspace,
             num_drafts: HashMap::new(),
             log: Vec::new(),
             curve: Vec::new(),
@@ -266,7 +263,7 @@ impl App {
         );
         self.models = env::scan_models(&self.base_dir);
         self.datasets = env::scan_datasets(&self.base_dir);
-        // 选中的自定义数据集不在了（被删 / 换了缓存目录）→ 回退官方数据
+        // 选中的自定义数据集不在了 → 回退官方数据
         if !dataset.trim().is_empty() && !self.datasets.iter().any(|d| d.name == dataset.trim()) {
             self.params.data.dataset.clear();
             self.env_status = env::probe(
@@ -346,6 +343,20 @@ impl App {
             base_dir: self.base_dir.clone(),
             python: env::resolve_python(&self.project_dir, &self.params.python_custom),
         };
+        if stage == Stage::DataImport {
+            let f = self.params.data.import_file.trim();
+            let u = self.params.data.import_url.trim();
+            let url = if jobs::is_url(f) {
+                Some(f.to_string())
+            } else if f.is_empty() && jobs::is_url(u) {
+                Some(u.to_string())
+            } else {
+                None
+            };
+            if let Some(url) = url {
+                self.line(Level::Info, &format!("正在下载：{url}"));
+            }
+        }
         let spec = match jobs::build_spec(stage, &self.params, &paths) {
             Ok(s) => s,
             Err(e) => {
@@ -402,17 +413,21 @@ impl App {
                         self.prog_pct = p.pct;
                     }
                     if let Some(l) = p.loss {
-                        self.prog_loss = Some(l);
-                        self.curve.push(l);
+                        // 非有限值（NaN / inf）不进 loss 曲线
+                        if l.is_finite() {
+                            self.prog_loss = Some(l);
+                            self.curve.push(l);
+                        }
                     }
                 }
                 Msg::Finished { ok, what } => {
                     self.running = None;
                     if ok {
-                        // 导入数据集成功：自动选中新数据集，并清空训练文件 / 粘贴文本
+                        // 导入数据集成功：自动选中新数据集，并清空导入来源
                         if let Some(name) = self.pending_dataset.take() {
                             self.params.data.dataset = name;
                             self.params.data.import_file.clear();
+                            self.params.data.import_url.clear();
                             self.params.data.import_text.clear();
                         }
                     } else {
@@ -456,7 +471,7 @@ impl App {
                     self.chat_ready = Some(info);
                 }
                 ChatEvent::Token(t) => {
-                    // 特殊符号（<|bos|> 之类）不当回复显示；桥进程已过滤，这里再补一道保险
+                    // 过滤 <|...|> 特殊符号，不当回复显示
                     let s = t.trim();
                     if !(s.starts_with("<|") && s.ends_with("|>")) {
                         self.streaming.push_str(&t);
@@ -816,7 +831,7 @@ impl App {
         }
     }
 
-    /// 「连接与环境」独立窗口：配置不再每个 tab 重复摆，顶栏「环境」或左栏摘要行「环境…」打开
+    /// 「连接与环境」独立窗口：顶栏「环境」或工作区页「环境设置…」打开
     fn ui_env_window(&mut self, ctx: &egui::Context) {
         if !self.env_open {
             return;
@@ -988,313 +1003,325 @@ impl App {
                 ui.set_min_width((avail.x - 24.0).max(200.0));
                 ui.set_min_height((avail.y - 24.0).max(300.0));
                 ui.set_width(ui.available_width());
-
-                // 标题 + 状态
-                ui.horizontal(|ui| {
-                    ui.label(
-                        RichText::new("对话")
-                            .size(15.0)
-                            .strong()
-                            .color(theme::TEXT),
-                    );
-                    if self.chat_loading {
-                        ui.spinner();
-                        ui.label(RichText::new("加载模型中…").size(12.5).color(theme::MUTED));
-                    } else if self.chat_generating {
-                        ui.spinner();
-                        ui.label(RichText::new("生成中…").size(12.5).color(theme::ACCENT));
-                    } else if let Some(info) = &self.chat_ready {
-                        ui.label(
-                            RichText::new(format!("{}/{} · step {}", info.source, info.tag, info.step))
-                                .size(12.5)
-                                .color(theme::OK),
-                        );
-                    } else {
-                        ui.label(RichText::new("未加载").size(12.5).color(theme::MUTED));
-                    }
-                });
+                self.ui_chat_header(ui);
                 ui.add_space(6.0);
-
-                // 模型下拉（每行尾带 × 删除）
-                let selected_label = self
-                    .selected_model()
-                    .map(env::model_label)
-                    .unwrap_or_else(|| "（没有 checkpoint）".to_string());
-                let mut pick_model: Option<usize> = None;
-                let mut ask_delete: Option<(String, String)> = None;
-                let combo_w = (ui.available_width() - 12.0).max(160.0);
-                theme::dropdown_ui(ui, &selected_label, combo_w, |ui| {
-                    if self.models.is_empty() {
-                        ui.label(
-                            RichText::new("还没有 checkpoint：先跑预训练 / SFT")
-                                .size(13.0)
-                                .color(theme::MUTED),
-                        );
-                    }
-                    for (i, m) in self.models.iter().enumerate() {
-                        let is_sel = m.source == self.params.chat.source
-                            && m.tag == self.params.chat.model_tag;
-                        let label = env::model_label(m);
-                        ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = 4.0;
-                            let btn_w = 20.0;
-                            let name_w = (ui.available_width() - theme::scroll_reserve(ui) - btn_w - 4.0)
-                                .max(80.0);
-                            let picked = ui
-                                .allocate_ui_with_layout(
-                                    egui::Vec2::new(name_w, 22.0),
-                                    egui::Layout::left_to_right(egui::Align::Center),
-                                    |ui| {
-                                        ui.add(egui::Button::selectable(
-                                            is_sel,
-                                            RichText::new(&label).size(13.5),
-                                        ))
-                                        .clicked()
-                                    },
-                                )
-                                .inner;
-                            if picked {
-                                pick_model = Some(i);
-                                ui.close();
-                            }
-                            let del = ui
-                                .add(
-                                    egui::Button::new(
-                                        RichText::new("×").color(theme::ERR).size(15.0),
-                                    )
-                                    .frame(false)
-                                    .min_size(egui::Vec2::new(btn_w, btn_w)),
-                                )
-                                .on_hover_text("删除这个模型目录（全部步数）");
-                            if del.clicked() {
-                                ask_delete = Some((m.source.clone(), m.tag.clone()));
-                                ui.close();
-                            }
-                        });
-                    }
-                });
-                if let Some(i) = pick_model {
-                    if let Some(m) = self.models.get(i) {
-                        self.params.chat.source = m.source.clone();
-                        self.params.chat.model_tag = m.tag.clone();
-                        self.params.chat.step = -1;
-                        self.reload_chat_steps();
-                    }
-                }
-                if let Some(t) = ask_delete {
-                    self.del_target = Some(t);
-                }
-
-                // 选中模型 / 已加载模型的信息行
-                let mut info_parts: Vec<String> = Vec::new();
-                if let Some(m) = self.selected_model() {
-                    if let Some(b) = m.val_bpb {
-                        info_parts.push(format!("val bpb {b:.3}"));
-                    }
-                    info_parts.push(format!("最新 step {}", m.latest_step));
-                }
-                if let Some(ci) = &self.chat_ready {
-                    info_parts.push(format!("已加载 step {}", ci.step));
-                    info_parts.push(ci.device.clone());
-                    if let (Some(l), Some(e)) = (ci.n_layer, ci.n_embd) {
-                        info_parts.push(format!("{l}层/{e}维"));
-                    }
-                    if let Some(v) = ci.vocab_size {
-                        info_parts.push(format!("词表 {v}"));
-                    }
-                }
-                if !info_parts.is_empty() {
-                    // 拆成多个 label 用 horizontal_wrapped 排，换行只落在分隔符处，不会把“维”拆到下一行
-                    ui.horizontal_wrapped(|ui| {
-                        ui.spacing_mut().item_spacing.x = 0.0;
-                        for (i, part) in info_parts.iter().enumerate() {
-                            if i > 0 {
-                                ui.label(RichText::new(" · ").size(12.5).color(theme::LINE_C));
-                            }
-                            ui.label(RichText::new(part).size(12.5).color(theme::MUTED));
-                        }
-                    });
-                }
+                self.ui_chat_model_box(ui);
                 ui.add_space(4.0);
+                self.ui_chat_action_row(ui);
+                ui.add_space(6.0);
+                self.ui_chat_messages(ui);
+                ui.add_space(6.0);
+                self.ui_chat_input(ui);
+            });
+    }
 
-                // 加载步数下拉
-                let mut pick_step: Option<i64> = None;
-                {
-                    let latest = self.selected_model().map(|m| m.latest_step).unwrap_or(0);
-                    let cur = if self.params.chat.step > 0 {
-                        format!("step {}", self.params.chat.step)
-                    } else if latest > 0 {
-                        format!("最新步（step {latest}）")
-                    } else {
-                        "最新步".to_string()
-                    };
-                    let steps = self.chat_steps.clone();
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 8.0;
-                        theme::label_cell(ui, "加载步数");
-                        let w = (ui.available_width() - theme::scroll_reserve(ui)).max(120.0);
-                        theme::dropdown_ui(ui, &cur, w, |ui| {
-                            if ui
-                                .add(egui::Button::selectable(
-                                    self.params.chat.step <= 0,
-                                    RichText::new("最新步（自动）").size(14.0),
+    /// 对话面板标题行：标题 + 加载 / 生成状态
+    fn ui_chat_header(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new("对话")
+                    .size(15.0)
+                    .strong()
+                    .color(theme::TEXT),
+            );
+            if self.chat_loading {
+                ui.spinner();
+                ui.label(RichText::new("加载模型中…").size(12.5).color(theme::MUTED));
+            } else if self.chat_generating {
+                ui.spinner();
+                ui.label(RichText::new("生成中…").size(12.5).color(theme::ACCENT));
+            } else if let Some(info) = &self.chat_ready {
+                ui.label(
+                    RichText::new(format!(
+                        "{}/{} · step {}",
+                        info.source, info.tag, info.step
+                    ))
+                    .size(12.5)
+                    .color(theme::OK),
+                );
+            } else {
+                ui.label(RichText::new("未加载").size(12.5).color(theme::MUTED));
+            }
+        });
+    }
+
+    /// 模型下拉（行尾 × 可删）+ 模型信息 + 加载步数 + 生成参数
+    fn ui_chat_model_box(&mut self, ui: &mut egui::Ui) {
+        let selected_label = self
+            .selected_model()
+            .map(env::model_label)
+            .unwrap_or_else(|| "（没有 checkpoint）".to_string());
+        let mut pick_model: Option<usize> = None;
+        let mut ask_delete: Option<(String, String)> = None;
+        let combo_w = (ui.available_width() - 12.0).max(160.0);
+        theme::dropdown_ui(ui, &selected_label, combo_w, |ui| {
+            if self.models.is_empty() {
+                ui.label(
+                    RichText::new("还没有 checkpoint：先跑预训练 / SFT")
+                        .size(13.0)
+                        .color(theme::MUTED),
+                );
+            }
+            for (i, m) in self.models.iter().enumerate() {
+                let is_sel = m.source == self.params.chat.source
+                    && m.tag == self.params.chat.model_tag;
+                let label = env::model_label(m);
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    let btn_w = 20.0;
+                    let name_w =
+                        (ui.available_width() - theme::scroll_reserve(ui) - btn_w - 4.0)
+                            .max(80.0);
+                    let picked = ui
+                        .allocate_ui_with_layout(
+                            egui::Vec2::new(name_w, 22.0),
+                            egui::Layout::left_to_right(egui::Align::Center),
+                            |ui| {
+                                ui.add(egui::Button::selectable(
+                                    is_sel,
+                                    RichText::new(&label).size(13.5),
                                 ))
                                 .clicked()
-                            {
-                                pick_step = Some(-1);
-                                ui.close();
-                            }
-                            for &s in &steps {
-                                if ui
-                                    .add(egui::Button::selectable(
-                                        self.params.chat.step == s as i64,
-                                        RichText::new(format!("step {s}")).size(14.0),
-                                    ))
-                                    .clicked()
-                                {
-                                    pick_step = Some(s as i64);
-                                    ui.close();
-                                }
-                            }
-                        });
-                    });
-                }
-                if let Some(s) = pick_step {
-                    self.params.chat.step = s;
-                }
-
-                // 生成参数
-                ui.horizontal_wrapped(|ui| {
-                    ui.spacing_mut().item_spacing.x = 8.0;
-                    ui.spacing_mut().slider_width = 86.0;
-                    ui.label(RichText::new("temperature").size(12.5).color(theme::MUTED));
-                    ui.add(
-                        egui::Slider::new(&mut self.params.chat.temperature, 0.0..=1.5)
-                            .fixed_decimals(2),
-                    );
-                    ui.label(RichText::new("top_k").size(12.5).color(theme::MUTED));
-                    ui.add(
-                        egui::DragValue::new(&mut self.params.chat.top_k)
-                            .speed(1.0)
-                            .range(1..=5000),
-                    );
-                    ui.label(RichText::new("max_tokens").size(12.5).color(theme::MUTED));
-                    ui.add(
-                        egui::DragValue::new(&mut self.params.chat.max_tokens)
-                            .speed(4.0)
-                            .range(16..=2048),
-                    );
-                });
-                ui.add_space(4.0);
-
-                // 操作按钮
-                ui.horizontal(|ui| {
-                    let can_load = !self.chat_loading
-                        && !self.chat_generating
-                        && self.selected_model().is_some();
-                    let load_text = if self.chat.is_some() { "重新加载" } else { "加载模型" };
-                    if theme::accent_btn(ui, load_text, can_load).clicked() {
-                        self.start_chat_load();
-                    }
-                    let can_stop = self.chat.is_some();
-                    if ui
-                        .add_enabled(
-                            can_stop,
-                            egui::Button::new(RichText::new("停止").color(if can_stop {
-                                theme::ERR
-                            } else {
-                                theme::MUTED
-                            })),
+                            },
                         )
+                        .inner;
+                    if picked {
+                        pick_model = Some(i);
+                        ui.close();
+                    }
+                    let del = ui
+                        .add(
+                            egui::Button::new(
+                                RichText::new("×").color(theme::ERR).size(15.0),
+                            )
+                            .frame(false)
+                            .min_size(egui::Vec2::new(btn_w, btn_w)),
+                        )
+                        .on_hover_text("删除这个模型目录（全部步数）");
+                    if del.clicked() {
+                        ask_delete = Some((m.source.clone(), m.tag.clone()));
+                        ui.close();
+                    }
+                });
+            }
+        });
+        if let Some(i) = pick_model {
+            if let Some(m) = self.models.get(i) {
+                self.params.chat.source = m.source.clone();
+                self.params.chat.model_tag = m.tag.clone();
+                self.params.chat.step = -1;
+                self.reload_chat_steps();
+            }
+        }
+        if let Some(t) = ask_delete {
+            self.del_target = Some(t);
+        }
+
+        let mut info_parts: Vec<String> = Vec::new();
+        if let Some(m) = self.selected_model() {
+            if let Some(b) = m.val_bpb {
+                info_parts.push(format!("val bpb {b:.3}"));
+            }
+            info_parts.push(format!("最新 step {}", m.latest_step));
+        }
+        if let Some(ci) = &self.chat_ready {
+            info_parts.push(format!("已加载 step {}", ci.step));
+            info_parts.push(ci.device.clone());
+            if let (Some(l), Some(e)) = (ci.n_layer, ci.n_embd) {
+                info_parts.push(format!("{l}层/{e}维"));
+            }
+            if let Some(v) = ci.vocab_size {
+                info_parts.push(format!("词表 {v}"));
+            }
+        }
+        if !info_parts.is_empty() {
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = 0.0;
+                for (i, part) in info_parts.iter().enumerate() {
+                    if i > 0 {
+                        ui.label(RichText::new(" · ").size(12.5).color(theme::LINE_C));
+                    }
+                    ui.label(RichText::new(part).size(12.5).color(theme::MUTED));
+                }
+            });
+        }
+        ui.add_space(4.0);
+
+        // 加载步数下拉
+        let mut pick_step: Option<i64> = None;
+        {
+            let latest = self.selected_model().map(|m| m.latest_step).unwrap_or(0);
+            let cur = if self.params.chat.step > 0 {
+                format!("step {}", self.params.chat.step)
+            } else if latest > 0 {
+                format!("最新步（step {latest}）")
+            } else {
+                "最新步".to_string()
+            };
+            let steps = self.chat_steps.clone();
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                theme::label_cell(ui, "加载步数");
+                let w = (ui.available_width() - theme::scroll_reserve(ui)).max(120.0);
+                theme::dropdown_ui(ui, &cur, w, |ui| {
+                    if ui
+                        .add(egui::Button::selectable(
+                            self.params.chat.step <= 0,
+                            RichText::new("最新步（自动）").size(14.0),
+                        ))
                         .clicked()
                     {
-                        self.stop_chat();
+                        pick_step = Some(-1);
+                        ui.close();
                     }
-                    if theme::ghost(ui, "清空对话").clicked() {
-                        self.clear_chat();
+                    for &s in &steps {
+                        if ui
+                            .add(egui::Button::selectable(
+                                self.params.chat.step == s as i64,
+                                RichText::new(format!("step {s}")).size(14.0),
+                            ))
+                            .clicked()
+                        {
+                            pick_step = Some(s as i64);
+                            ui.close();
+                        }
                     }
                 });
-                ui.add_space(6.0);
+            });
+        }
+        if let Some(s) = pick_step {
+            self.params.chat.step = s;
+        }
 
-                // 消息区
-                let msg_h = (ui.available_height() - 112.0).max(140.0);
-                ScrollArea::vertical()
-                    .id_salt("chat_scroll")
-                    .max_height(msg_h)
-                    .auto_shrink([false, false])
-                    .stick_to_bottom(true)
-                    .show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        if self.messages.is_empty()
-                            && self.streaming.is_empty()
-                            && !self.chat_loading
-                        {
-                            ui.add_space(12.0);
-                            ui.label(
-                                RichText::new(
-                                    "先选一个 checkpoint 点「加载模型」，加载好后在这里输入消息。\n模型只加载一次，之后每轮对话都复用这个常驻进程。",
-                                )
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            ui.spacing_mut().slider_width = 86.0;
+            ui.label(RichText::new("temperature").size(12.5).color(theme::MUTED));
+            ui.add(
+                egui::Slider::new(&mut self.params.chat.temperature, 0.0..=1.5)
+                    .fixed_decimals(2),
+            );
+            ui.label(RichText::new("top_k").size(12.5).color(theme::MUTED));
+            ui.add(
+                egui::DragValue::new(&mut self.params.chat.top_k)
+                    .speed(1.0)
+                    .range(1..=5000),
+            );
+            ui.label(RichText::new("max_tokens").size(12.5).color(theme::MUTED));
+            ui.add(
+                egui::DragValue::new(&mut self.params.chat.max_tokens)
+                    .speed(4.0)
+                    .range(16..=2048),
+            );
+        });
+    }
+
+    /// 加载模型 / 停止 / 清空对话按钮行
+    fn ui_chat_action_row(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            let can_load = !self.chat_loading
+                && !self.chat_generating
+                && self.selected_model().is_some();
+            let load_text = if self.chat.is_some() { "重新加载" } else { "加载模型" };
+            if theme::accent_btn(ui, load_text, can_load).clicked() {
+                self.start_chat_load();
+            }
+            let can_stop = self.chat.is_some();
+            if ui
+                .add_enabled(
+                    can_stop,
+                    egui::Button::new(RichText::new("停止").color(if can_stop {
+                        theme::ERR
+                    } else {
+                        theme::MUTED
+                    })),
+                )
+                .clicked()
+            {
+                self.stop_chat();
+            }
+            if theme::ghost(ui, "清空对话").clicked() {
+                self.clear_chat();
+            }
+        });
+    }
+
+    /// 消息滚动区
+    fn ui_chat_messages(&mut self, ui: &mut egui::Ui) {
+        let msg_h = (ui.available_height() - 112.0).max(140.0);
+        ScrollArea::vertical()
+            .id_salt("chat_scroll")
+            .max_height(msg_h)
+            .auto_shrink([false, false])
+            .stick_to_bottom(true)
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                if self.messages.is_empty() && self.streaming.is_empty() && !self.chat_loading {
+                    ui.add_space(12.0);
+                    ui.label(
+                        RichText::new(
+                            "先选一个 checkpoint 点「加载模型」，加载好后在这里输入消息。\n模型只加载一次，之后每轮对话都复用这个常驻进程。",
+                        )
+                        .size(13.0)
+                        .color(theme::MUTED),
+                    );
+                }
+                if self.chat_loading {
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.label(
+                            RichText::new("正在加载模型与分词器，首次加载需要几秒…")
                                 .size(13.0)
                                 .color(theme::MUTED),
-                            );
-                        }
-                        if self.chat_loading {
-                            ui.horizontal(|ui| {
-                                ui.spinner();
-                                ui.label(
-                                    RichText::new("正在加载模型与分词器，首次加载需要几秒…")
-                                        .size(13.0)
-                                        .color(theme::MUTED),
-                                );
-                            });
-                        }
-                        for m in &self.messages {
-                            bubble(ui, m.role, &m.text);
-                            ui.add_space(4.0);
-                        }
-                        if self.chat_generating && !self.streaming.is_empty() {
-                            let live = format!("{}▌", self.streaming);
-                            bubble(ui, Role::Assistant, &live);
-                        }
+                        );
                     });
-
-                ui.add_space(6.0);
-
-                // 输入框
-                let resp = ui.add(
-                    egui::TextEdit::multiline(&mut self.input)
-                        .hint_text("输入消息，Enter 发送，Shift+Enter 换行")
-                        .desired_rows(2)
-                        .desired_width(ui.available_width())
-                        .frame(theme::field_frame()),
-                );
-                let enter = resp.has_focus()
-                    && ui.input(|i| i.key_pressed(egui::Key::Enter) && !i.modifiers.shift);
-                let can_send = self.chat_ready.is_some()
-                    && !self.chat_generating
-                    && !self.input.trim().is_empty();
-                ui.horizontal(|ui| {
-                    if self.chat_generating {
-                        ui.label(RichText::new("生成中…").size(12.5).color(theme::ACCENT));
-                    } else if self.chat_loading {
-                        ui.label(RichText::new("模型加载中…").size(12.5).color(theme::MUTED));
-                    } else if self.chat_ready.is_none() {
-                        ui.label(RichText::new("加载模型后可发送").size(12.5).color(theme::MUTED));
-                    }
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if theme::accent_btn(ui, "发送", can_send).clicked() {
-                            self.send_chat();
-                        }
-                    });
-                });
-                if enter && can_send {
-                    self.send_chat();
+                }
+                for m in &self.messages {
+                    bubble(ui, m.role, &m.text);
+                    ui.add_space(4.0);
+                }
+                if self.chat_generating && !self.streaming.is_empty() {
+                    let live = format!("{}▌", self.streaming);
+                    bubble(ui, Role::Assistant, &live);
                 }
             });
     }
+
+    /// 输入框 + 发送按钮
+    fn ui_chat_input(&mut self, ui: &mut egui::Ui) {
+        let resp = ui.add(
+            egui::TextEdit::multiline(&mut self.input)
+                .hint_text("输入消息，Enter 发送，Shift+Enter 换行")
+                .desired_rows(2)
+                .desired_width(ui.available_width())
+                .frame(theme::field_frame()),
+        );
+        let enter = resp.has_focus()
+            && ui.input(|i| i.key_pressed(egui::Key::Enter) && !i.modifiers.shift);
+        let can_send = self.chat_ready.is_some()
+            && !self.chat_generating
+            && !self.input.trim().is_empty();
+        ui.horizontal(|ui| {
+            if self.chat_generating {
+                ui.label(RichText::new("生成中…").size(12.5).color(theme::ACCENT));
+            } else if self.chat_loading {
+                ui.label(RichText::new("模型加载中…").size(12.5).color(theme::MUTED));
+            } else if self.chat_ready.is_none() {
+                ui.label(RichText::new("加载模型后可发送").size(12.5).color(theme::MUTED));
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if theme::accent_btn(ui, "发送", can_send).clicked() {
+                    self.send_chat();
+                }
+            });
+        });
+        if enter && can_send {
+            self.send_chat();
+        }
+    }
 }
 
-/// 聊天气泡：用户靠右（紫底），助手靠左（卡其底），自动换行
+/// 聊天气泡：用户靠右（紫底），助手靠左（深灰底），自动换行
 fn bubble(ui: &mut egui::Ui, role: Role, text: &str) {
     let user = role == Role::User;
     let fill = if user {
@@ -1322,7 +1349,7 @@ fn bubble(ui: &mut egui::Ui, role: Role, text: &str) {
     }
 }
 
-/// 子进程输出行按关键字分个颜色档
+/// 子进程输出行按关键字分级着色
 fn classify_line(is_err: bool, s: &str) -> Level {
     let lower = s.to_lowercase();
     if lower.contains("traceback")
@@ -1452,8 +1479,8 @@ impl App {
                     scroll = scroll.scroll_offset(egui::Vec2::ZERO);
                 }
                 scroll.show(ui, |ui| {
-                    self.ui_env_strip(ui);
                     match self.tab {
+                        StageTab::Workspace => self.ui_tab_workspace(ui),
                         StageTab::Data => self.ui_tab_data(ui),
                         StageTab::Tok => self.ui_tab_tok(ui),
                         StageTab::Base => self.ui_tab_base(ui),
@@ -1498,8 +1525,8 @@ impl App {
 pub fn run() -> anyhow::Result<()> {
     let opts = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_inner_size([1320.0, 820.0])
-            .with_min_inner_size([1040.0, 660.0])
+            .with_inner_size([1400.0, 820.0])
+            .with_min_inner_size([1120.0, 660.0])
             .with_title("RustChat · 训练与对话控制台"),
         ..Default::default()
     };
@@ -1516,7 +1543,6 @@ mod ui_snapshot_tests {
     use super::*;
 
     /// headless 渲染主界面各状态并保存 png，供人工确认布局
-    /// 运行：SHOT_DIR=E:\develop\.qtmp cargo test --release snapshot -- --nocapture
     #[test]
     fn snapshot_main_ui() {
         let Some(dir) = std::env::var("SHOT_DIR").ok().filter(|s| !s.trim().is_empty()) else {
@@ -1602,8 +1628,7 @@ mod ui_snapshot_tests {
         std::env::var("RUSTCHAT_E2E").map(|v| v == "1").unwrap_or(false)
     }
 
-    /// 真跑一轮 tok_eval：验证 jobs::run 子进程 + 流式日志 + 退出码 + drain
-    /// 运行：RUSTCHAT_E2E=1 cargo test --release e2e_stage -- --nocapture
+    /// 真跑一轮 tok_eval：验证 jobs::run 子进程、流式日志与退出码
     #[test]
     fn e2e_stage_tok_eval() {
         if !e2e_enabled() {
@@ -1635,7 +1660,6 @@ mod ui_snapshot_tests {
     }
 
     /// 真跑一次对话桥：加载 sft/d4 → 发一轮 → 收流式 token → done
-    /// 运行：RUSTCHAT_E2E=1 cargo test --release e2e_chat -- --nocapture
     #[test]
     fn e2e_chat_bridge() {
         if !e2e_enabled() {

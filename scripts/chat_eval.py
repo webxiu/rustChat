@@ -9,6 +9,10 @@ torchrun --nproc_per_node=8 -m scripts.chat_eval -- -i sft -a ARC-Easy
 """
 
 import argparse
+try:  # 引擎端参数默认值总表（唯一来源，见 scripts/config.py；界面跑时以 src/params.rs 为准）
+    from scripts.config import CHAT_EVAL as CFG
+except ImportError:  # 兼容 python scripts/xxx.py 直接运行
+    from config import CHAT_EVAL as CFG
 from functools import partial
 import torch
 import torch.distributed as dist
@@ -180,16 +184,16 @@ if __name__ == "__main__":
     # Parse command-line arguments
     parser = argparse.ArgumentParser()
     parser.add_argument('-i', '--source', type=str, required=True, help="Source of the model: sft|rl")
-    parser.add_argument('-a', '--task-name', type=str, default=None, help="Task name. Default = all tasks. Use | to split multiple tasks.")
-    parser.add_argument('-t', '--temperature', type=float, default=0.0)
-    parser.add_argument('-m', '--max-new-tokens', type=int, default=512)
-    parser.add_argument('-n', '--num-samples', type=int, default=1)
-    parser.add_argument('-k', '--top-k', type=int, default=50)
-    parser.add_argument('-b', '--batch-size', type=int, default=8, help='Batch size for categorical evaluation')
-    parser.add_argument('-g', '--model-tag', type=str, default=None, help='Model tag to load')
-    parser.add_argument('-s', '--step', type=int, default=None, help='Step to load')
-    parser.add_argument('-x', '--max-problems', type=int, default=None, help='Max problems to evaluate')
-    parser.add_argument('--device-type', type=str, default='', choices=['cuda', 'cpu', 'mps'], help='Device type for evaluation: cuda|cpu|mps. empty => autodetect')
+    parser.add_argument('-a', '--task-name', type=str, default=CFG["task_name"], help="Task name. Default = all tasks. Use | to split multiple tasks.")
+    parser.add_argument('-t', '--temperature', type=float, default=CFG["temperature"])
+    parser.add_argument('-m', '--max-new-tokens', type=int, default=CFG["max_new_tokens"])
+    parser.add_argument('-n', '--num-samples', type=int, default=CFG["num_samples"])
+    parser.add_argument('-k', '--top-k', type=int, default=CFG["top_k"])
+    parser.add_argument('-b', '--batch-size', type=int, default=CFG["batch_size"], help='Batch size for categorical evaluation')
+    parser.add_argument('-g', '--model-tag', type=str, default=CFG["model_tag"], help='Model tag to load')
+    parser.add_argument('-s', '--step', type=int, default=CFG["step"], help='Step to load')
+    parser.add_argument('-x', '--max-problems', type=int, default=CFG["max_problems"], help='Max problems to evaluate')
+    parser.add_argument('--device-type', type=str, default=CFG["device_type"], choices=['cuda', 'cpu', 'mps'], help='Device type for evaluation: cuda|cpu|mps. empty => autodetect')
     args = parser.parse_args()
 
     device_type = autodetect_device_type() if args.device_type == "" else args.device_type

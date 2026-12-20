@@ -20,7 +20,9 @@ from rustchat.common import get_base_dir
 # The specifics of the current pretraining dataset
 
 # The URL on the internet where the data is hosted and downloaded from on demand
-BASE_URL = "https://huggingface.co/datasets/karpathy/climbmix-400b-shuffle/resolve/main"
+# 支持 HF 镜像：设置 HF_ENDPOINT=https://hf-mirror.com 即可走镜像下载
+_HF_BASE = os.environ.get("HF_ENDPOINT", "https://huggingface.co").rstrip("/")
+BASE_URL = f"{_HF_BASE}/datasets/karpathy/climbmix-400b-shuffle/resolve/main"
 MAX_SHARD = 6542 # the last datashard is shard_06542.parquet
 index_to_filename = lambda index: f"shard_{index:05d}.parquet" # format of the filenames
 base_dir = get_base_dir()
@@ -126,35 +128,43 @@ def download_single_file(index):
     url = f"{BASE_URL}/{filename}"
     print(f"Downloading {filename}...")
 
-    # Download with retries
-    max_attempts = 5
+    # Download with retries + HTTP Range 断点续传（大分片在慢速网络下必需：
+    # 断线后保留 .tmp，下次从断点接着下，而不是从头再来）
+    max_attempts = 12
+    temp_path = filepath + ".tmp"
     for attempt in range(1, max_attempts + 1):
         try:
-            response = requests.get(url, stream=True, timeout=30)
+            have = os.path.getsize(temp_path) if os.path.exists(temp_path) else 0
+            headers = {"Range": f"bytes={have}-"} if have > 0 else {}
+            response = requests.get(url, stream=True, timeout=60, headers=headers)
+            if have > 0 and response.status_code == 206:
+                mode = "ab"
+                total = None
+                if response.headers.get("Content-Length", "").isdigit():
+                    total = have + int(response.headers["Content-Length"])
+            else:
+                mode = "wb"
+                total = None
+                if response.headers.get("Content-Length", "").isdigit():
+                    total = int(response.headers["Content-Length"])
             response.raise_for_status()
-            # Write to temporary file first
-            temp_path = filepath + f".tmp"
-            with open(temp_path, 'wb') as f:
+            with open(temp_path, mode) as f:
                 for chunk in response.iter_content(chunk_size=1024 * 1024):  # 1MB chunks
                     if chunk:
                         f.write(chunk)
-            # Move temp file to final location
-            os.rename(temp_path, filepath)
+            size = os.path.getsize(temp_path)
+            if total is not None and size != total:
+                raise IOError(f"下载不完整：{size} / {total} 字节")
+            os.replace(temp_path, filepath)
             print(f"Successfully downloaded {filename}")
             return True
 
         except (requests.RequestException, IOError) as e:
-            print(f"Attempt {attempt}/{max_attempts} failed for {filename}: {e}")
-            # Clean up any partial files
-            for path in [filepath + f".tmp", filepath]:
-                if os.path.exists(path):
-                    try:
-                        os.remove(path)
-                    except:
-                        pass
+            got = os.path.getsize(temp_path) if os.path.exists(temp_path) else 0
+            print(f"Attempt {attempt}/{max_attempts} failed for {filename}: {e}（已获取 {got / 1e6:.1f} MB，保留断点）")
             # Try a few times with exponential backoff: 2^attempt seconds
             if attempt < max_attempts:
-                wait_time = 2 ** attempt
+                wait_time = min(2 ** attempt, 30)
                 print(f"Waiting {wait_time} seconds before retry...")
                 time.sleep(wait_time)
             else:

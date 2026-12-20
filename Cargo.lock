@@ -2996,7 +2996,6 @@ dependencies = [
  "egui_kittest",
  "image",
  "rfd",
- "serde",
  "serde_json",
 ]
 

@@ -18,6 +18,10 @@ import json
 import time
 import math
 import argparse
+try:  # 引擎端参数默认值总表（唯一来源，见 scripts/config.py；界面跑时以 src/params.rs 为准）
+    from scripts.config import BASE_TRAIN as CFG
+except ImportError:  # 兼容 python scripts/xxx.py 直接运行
+    from config import BASE_TRAIN as CFG
 from dataclasses import asdict
 from contextlib import contextmanager
 
@@ -40,43 +44,43 @@ print_banner()
 # CLI arguments
 parser = argparse.ArgumentParser(description="Pretrain base model")
 # Logging
-parser.add_argument("--run", type=str, default="dummy", help="wandb run name ('dummy' disables wandb logging)")
+parser.add_argument("--run", type=str, default=CFG["run"], help="wandb run name ('dummy' disables wandb logging)")
 # Runtime
-parser.add_argument("--device-type", type=str, default="", help="cuda|cpu|mps (empty = autodetect)")
+parser.add_argument("--device-type", type=str, default=CFG["device_type"], help="cuda|cpu|mps (empty = autodetect)")
 # FP8 training
-parser.add_argument("--fp8", action="store_true", help="enable FP8 training (requires H100+ GPU)")
-parser.add_argument("--fp8-recipe", type=str, default="tensorwise", choices=["rowwise", "tensorwise"], help="FP8 scaling recipe: tensorwise (faster, recommended) or rowwise (more accurate but slower)")
+parser.add_argument("--fp8", action="store_true", default=CFG["fp8"], help="enable FP8 training (requires H100+ GPU)")
+parser.add_argument("--fp8-recipe", type=str, default=CFG["fp8_recipe"], choices=["rowwise", "tensorwise"], help="FP8 scaling recipe: tensorwise (faster, recommended) or rowwise (more accurate but slower)")
 # Model architecture
-parser.add_argument("--depth", type=int, default=20, help="depth of the Transformer model")
-parser.add_argument("--aspect-ratio", type=int, default=64, help="model_dim = depth * aspect_ratio")
-parser.add_argument("--head-dim", type=int, default=128, help="target head dimension for attention")
-parser.add_argument("--max-seq-len", type=int, default=2048, help="max context length")
-parser.add_argument("--window-pattern", type=str, default="SSSL", help="sliding window pattern tiled across layers: L=full, S=half context (e.g. 'SSL')")
+parser.add_argument("--depth", type=int, default=CFG["depth"], help="depth of the Transformer model")
+parser.add_argument("--aspect-ratio", type=int, default=CFG["aspect_ratio"], help="model_dim = depth * aspect_ratio")
+parser.add_argument("--head-dim", type=int, default=CFG["head_dim"], help="target head dimension for attention")
+parser.add_argument("--max-seq-len", type=int, default=CFG["max_seq_len"], help="max context length")
+parser.add_argument("--window-pattern", type=str, default=CFG["window_pattern"], help="sliding window pattern tiled across layers: L=full, S=half context (e.g. 'SSL')")
 # Training horizon (only one used, in order of precedence)
-parser.add_argument("--num-iterations", type=int, default=-1, help="explicit number of optimization steps (-1 = disable)")
-parser.add_argument("--target-flops", type=float, default=-1.0, help="calculate num_iterations to reach target_flops (-1 = disable)")
-parser.add_argument("--target-param-data-ratio", type=float, default=12, help="calculate num_iterations to maintain data:param ratio (Chinchilla=20, -1 = disable)")
+parser.add_argument("--num-iterations", type=int, default=CFG["num_iterations"], help="explicit number of optimization steps (-1 = disable)")
+parser.add_argument("--target-flops", type=float, default=CFG["target_flops"], help="calculate num_iterations to reach target_flops (-1 = disable)")
+parser.add_argument("--target-param-data-ratio", type=float, default=CFG["target_param_data_ratio"], help="calculate num_iterations to maintain data:param ratio (Chinchilla=20, -1 = disable)")
 # Optimization
-parser.add_argument("--device-batch-size", type=int, default=32, help="per-device batch size. good number to reduce to 16,8,4,... if you OOM on VRAM.")
-parser.add_argument("--total-batch-size", type=int, default=-1, help="total batch size in tokens. decent numbers are e.g. 524288. (-1 = auto-compute optimal)")
-parser.add_argument("--embedding-lr", type=float, default=0.3, help="learning rate for embedding parameters (Adam)")
-parser.add_argument("--unembedding-lr", type=float, default=0.008, help="learning rate for unembedding parameters (Adam)")
-parser.add_argument("--weight-decay", type=float, default=0.28, help="cautious weight decay for the Muon optimizer (for weights)")
-parser.add_argument("--matrix-lr", type=float, default=0.02, help="learning rate for matrix parameters (Muon)")
-parser.add_argument("--scalar-lr", type=float, default=0.5, help="learning rate for scalars (resid_lambdas, x0_lambdas)")
-parser.add_argument("--warmup-steps", type=int, default=40, help="number of steps for LR warmup")
-parser.add_argument("--warmdown-ratio", type=float, default=0.65, help="ratio of iterations for LR warmdown")
-parser.add_argument("--final-lr-frac", type=float, default=0.05, help="final LR as fraction of initial LR")
-parser.add_argument("--resume-from-step", type=int, default=-1, help="resume training from this step (-1 = disable)")
+parser.add_argument("--device-batch-size", type=int, default=CFG["device_batch_size"], help="per-device batch size. good number to reduce to 16,8,4,... if you OOM on VRAM.")
+parser.add_argument("--total-batch-size", type=int, default=CFG["total_batch_size"], help="total batch size in tokens. decent numbers are e.g. 524288. (-1 = auto-compute optimal)")
+parser.add_argument("--embedding-lr", type=float, default=CFG["embedding_lr"], help="learning rate for embedding parameters (Adam)")
+parser.add_argument("--unembedding-lr", type=float, default=CFG["unembedding_lr"], help="learning rate for unembedding parameters (Adam)")
+parser.add_argument("--weight-decay", type=float, default=CFG["weight_decay"], help="cautious weight decay for the Muon optimizer (for weights)")
+parser.add_argument("--matrix-lr", type=float, default=CFG["matrix_lr"], help="learning rate for matrix parameters (Muon)")
+parser.add_argument("--scalar-lr", type=float, default=CFG["scalar_lr"], help="learning rate for scalars (resid_lambdas, x0_lambdas)")
+parser.add_argument("--warmup-steps", type=int, default=CFG["warmup_steps"], help="number of steps for LR warmup")
+parser.add_argument("--warmdown-ratio", type=float, default=CFG["warmdown_ratio"], help="ratio of iterations for LR warmdown")
+parser.add_argument("--final-lr-frac", type=float, default=CFG["final_lr_frac"], help="final LR as fraction of initial LR")
+parser.add_argument("--resume-from-step", type=int, default=CFG["resume_from_step"], help="resume training from this step (-1 = disable)")
 # Evaluation
-parser.add_argument("--eval-every", type=int, default=250, help="evaluate val bpb every N steps (-1 = disable)")
-parser.add_argument("--eval-tokens", type=int, default=80*524288, help="number of tokens to evaluate val loss on")
-parser.add_argument("--core-metric-every", type=int, default=2000, help="evaluate CORE metric every N steps (-1 = disable)")
-parser.add_argument("--core-metric-max-per-task", type=int, default=500, help="examples per task for CORE metric")
-parser.add_argument("--sample-every", type=int, default=2000, help="sample from model every N steps (-1 = disable)")
-parser.add_argument("--save-every", type=int, default=-1, help="save checkpoints every N steps (-1 = only at end)")
+parser.add_argument("--eval-every", type=int, default=CFG["eval_every"], help="evaluate val bpb every N steps (-1 = disable)")
+parser.add_argument("--eval-tokens", type=int, default=CFG["eval_tokens"], help="number of tokens to evaluate val loss on")
+parser.add_argument("--core-metric-every", type=int, default=CFG["core_metric_every"], help="evaluate CORE metric every N steps (-1 = disable)")
+parser.add_argument("--core-metric-max-per-task", type=int, default=CFG["core_metric_max_per_task"], help="examples per task for CORE metric")
+parser.add_argument("--sample-every", type=int, default=CFG["sample_every"], help="sample from model every N steps (-1 = disable)")
+parser.add_argument("--save-every", type=int, default=CFG["save_every"], help="save checkpoints every N steps (-1 = only at end)")
 # Output
-parser.add_argument("--model-tag", type=str, default=None, help="override model tag for checkpoint directory name")
+parser.add_argument("--model-tag", type=str, default=CFG["model_tag"], help="override model tag for checkpoint directory name")
 args = parser.parse_args()
 user_config = vars(args).copy()  # for logging
 # -----------------------------------------------------------------------------
@@ -321,7 +325,7 @@ if resuming:
 
 # -----------------------------------------------------------------------------
 # GradScaler for fp16 training (bf16/fp32 don't need it — bf16 has the same exponent range as fp32)
-scaler = torch.amp.GradScaler() if COMPUTE_DTYPE == torch.float16 else None
+scaler = (getattr(torch.amp, 'GradScaler', torch.cuda.amp.GradScaler)() if COMPUTE_DTYPE == torch.float16 else None)  # torch<2.3 没有 torch.amp.GradScaler
 if scaler is not None:
     print0("GradScaler enabled for fp16 training")
 

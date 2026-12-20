@@ -74,6 +74,32 @@ USE_FA3 = _resolve_use_fa3()
 # =============================================================================
 # SDPA helpers
 # =============================================================================
+def _sdpa_supports_gqa():
+    # enable_gqa 参数是 torch 2.5 才加到 SDPA 的；用版本号判断（C 内建函数没有可查的签名）
+    try:
+        major, minor = (int(x) for x in torch.__version__.split("+")[0].split(".")[:2])
+        return (major, minor) >= (2, 5)
+    except Exception:
+        return False
+
+
+_SDPA_SUPPORTS_GQA = _sdpa_supports_gqa()
+
+
+def _sdpa(q, k, v, **kwargs):
+    """F.scaled_dot_product_attention 的兼容包装：旧版 torch（< 2.5，如 Intel Mac 的 2.2.2）
+    没有 enable_gqa 参数，这里手动把 K/V 的 head 复制到与 Q 同数。"""
+    enable_gqa = kwargs.pop("enable_gqa", False)
+    if not _SDPA_SUPPORTS_GQA:
+        if enable_gqa and k.size(1) != q.size(1):
+            rep = q.size(1) // k.size(1)
+            k = k.repeat_interleave(rep, dim=1)
+            v = v.repeat_interleave(rep, dim=1)
+    elif enable_gqa:
+        kwargs["enable_gqa"] = True
+    return F.scaled_dot_product_attention(q, k, v, **kwargs)
+
+
 def _sdpa_attention(q, k, v, window_size, enable_gqa):
     """
     SDPA attention with sliding window support.
@@ -85,7 +111,7 @@ def _sdpa_attention(q, k, v, window_size, enable_gqa):
 
     # Full context, same length
     if (window < 0 or window >= Tq) and Tq == Tk:
-        return F.scaled_dot_product_attention(q, k, v, is_causal=True, enable_gqa=enable_gqa)
+        return _sdpa(q, k, v, is_causal=True, enable_gqa=enable_gqa)
 
     # Single token generation
     if Tq == 1:
@@ -94,7 +120,7 @@ def _sdpa_attention(q, k, v, window_size, enable_gqa):
             start = max(0, Tk - (window + 1))
             k = k[:, :, start:, :]
             v = v[:, :, start:, :]
-        return F.scaled_dot_product_attention(q, k, v, is_causal=False, enable_gqa=enable_gqa)
+        return _sdpa(q, k, v, is_causal=False, enable_gqa=enable_gqa)
 
     # Need explicit mask for sliding window/chunk inference
     device = q.device
@@ -107,7 +133,7 @@ def _sdpa_attention(q, k, v, window_size, enable_gqa):
     if window >= 0 and window < Tk:
         mask = mask & ((row_idx - col_idx) <= window)
 
-    return F.scaled_dot_product_attention(q, k, v, attn_mask=mask, enable_gqa=enable_gqa)
+    return _sdpa(q, k, v, attn_mask=mask, enable_gqa=enable_gqa)
 
 # =============================================================================
 # Public API: Same interface as FA3

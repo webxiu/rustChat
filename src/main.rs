@@ -1,13 +1,5 @@
-//! RustChat —— 训练 && 对话桌面控制台
-//!
-//! RustChat 自带 Python 引擎（rustchat 包 / scripts / tasks），基于 PyTorch 实现分词 / 预训练 / SFT / RL / 评测 / 聊天，
-//! 桌面端把全部脚本和配置搬到一个窗口：
-//! 左侧切换阶段、填参数、一键启动；中间实时日志 + loss 曲线；
-//! 右侧直接加载 checkpoint 做多轮对话（常驻 Python 桥进程，模型只加载一次）。
-//!
-//! 用法：
-//!   cargo run            # 打开界面
-//!   cargo run -- help    # 命令行帮助
+//! RustChat —— 训练与对话桌面控制台入口。
+//! 用法：`cargo run` 打开界面，`cargo run -- help` 打印命令行帮助。
 
 mod bridge;
 mod env;

@@ -5,19 +5,23 @@ Intended to be run single GPU only atm:
 python -m scripts.chat_cli
 """
 import argparse
+try:  # 引擎端参数默认值总表（唯一来源，见 scripts/config.py；界面跑时以 src/params.rs 为准）
+    from scripts.config import CHAT_CLI as CFG
+except ImportError:  # 兼容 python scripts/xxx.py 直接运行
+    from config import CHAT_CLI as CFG
 import torch
 from rustchat.common import compute_init, autodetect_device_type
 from rustchat.engine import Engine
 from rustchat.checkpoint_manager import load_model
 
 parser = argparse.ArgumentParser(description='Chat with the model')
-parser.add_argument('-i', '--source', type=str, default="sft", help="Source of the model: sft|rl")
-parser.add_argument('-g', '--model-tag', type=str, default=None, help='Model tag to load')
-parser.add_argument('-s', '--step', type=int, default=None, help='Step to load')
-parser.add_argument('-p', '--prompt', type=str, default='', help='Prompt the model, get a single response back')
-parser.add_argument('-t', '--temperature', type=float, default=0.6, help='Temperature for generation')
-parser.add_argument('-k', '--top-k', type=int, default=50, help='Top-k sampling parameter')
-parser.add_argument('--device-type', type=str, default='', choices=['cuda', 'cpu', 'mps'], help='Device type for evaluation: cuda|cpu|mps. empty => autodetect')
+parser.add_argument('-i', '--source', type=str, default=CFG["source"], help="Source of the model: sft|rl")
+parser.add_argument('-g', '--model-tag', type=str, default=CFG["model_tag"], help='Model tag to load')
+parser.add_argument('-s', '--step', type=int, default=CFG["step"], help='Step to load')
+parser.add_argument('-p', '--prompt', type=str, default=CFG["prompt"], help='Prompt the model, get a single response back')
+parser.add_argument('-t', '--temperature', type=float, default=CFG["temperature"], help='Temperature for generation')
+parser.add_argument('-k', '--top-k', type=int, default=CFG["top_k"], help='Top-k sampling parameter')
+parser.add_argument('--device-type', type=str, default=CFG["device_type"], choices=['cuda', 'cpu', 'mps'], help='Device type for evaluation: cuda|cpu|mps. empty => autodetect')
 args = parser.parse_args()
 
 # Init the model and tokenizer

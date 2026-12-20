@@ -35,6 +35,10 @@ Examples:
 """
 
 import argparse
+try:  # 引擎端参数默认值总表（唯一来源，见 scripts/config.py；界面跑时以 src/params.rs 为准）
+    from scripts.config import INFER_BENCH as CFG
+except ImportError:  # 兼容 python scripts/xxx.py 直接运行
+    from config import INFER_BENCH as CFG
 import json
 import time
 import torch
@@ -96,13 +100,13 @@ def build_prompt(tokenizer, num_tokens):
 
 def main():
     parser = argparse.ArgumentParser(description="Inference benchmark")
-    parser.add_argument("-i", "--source", type=str, default="base", help="Checkpoint source: base|mid|sft")
-    parser.add_argument("-g", "--model-tag", type=str, default=None, help="Model tag to load")
-    parser.add_argument("-s", "--step", type=int, default=None, help="Step to load (default = last)")
-    parser.add_argument("--prompt-tokens", type=int, default=2048, help="Prompt length for prefill")
-    parser.add_argument("--decode-tokens", type=int, default=256, help="Tokens to generate per row")
-    parser.add_argument("--batch-sizes", type=str, default="1,8,32,128", help="Comma-separated decode batch sizes")
-    parser.add_argument("-t", "--temperature", type=float, default=0.0)
+    parser.add_argument("-i", "--source", type=str, default=CFG["source"], help="Checkpoint source: base|mid|sft")
+    parser.add_argument("-g", "--model-tag", type=str, default=CFG["model_tag"], help="Model tag to load")
+    parser.add_argument("-s", "--step", type=int, default=CFG["step"], help="Step to load (default = last)")
+    parser.add_argument("--prompt-tokens", type=int, default=CFG["prompt_tokens"], help="Prompt length for prefill")
+    parser.add_argument("--decode-tokens", type=int, default=CFG["decode_tokens"], help="Tokens to generate per row")
+    parser.add_argument("--batch-sizes", type=str, default=CFG["batch_sizes"], help="Comma-separated decode batch sizes")
+    parser.add_argument("-t", "--temperature", type=float, default=CFG["temperature"])
     args = parser.parse_args()
 
     device_type = autodetect_device_type()

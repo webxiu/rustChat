@@ -26,6 +26,10 @@ import random
 import zipfile
 import tempfile
 import argparse
+try:  # 引擎端参数默认值总表（唯一来源，见 scripts/config.py；界面跑时以 src/params.rs 为准）
+    from scripts.config import BASE_EVAL as CFG
+except ImportError:  # 兼容 python scripts/xxx.py 直接运行
+    from config import BASE_EVAL as CFG
 import torch
 
 from rustchat.common import compute_init, compute_cleanup, print0, get_base_dir, autodetect_device_type, download_file_with_lock
@@ -127,13 +131,13 @@ def evaluate_core(model, tokenizer, device, max_per_task=-1):
 
 def main():
     parser = argparse.ArgumentParser(description="Base model evaluation")
-    parser.add_argument('--eval', type=str, default='core,bpb,sample', help='Comma-separated evaluations to run: core,bpb,sample (default: all)')
-    parser.add_argument('--model-tag', type=str, default=None, help='rustchat model tag to identify the checkpoint directory')
-    parser.add_argument('--step', type=int, default=None, help='Model step to load (default = last)')
-    parser.add_argument('--max-per-task', type=int, default=-1, help='Max examples per CORE task (-1 = all)')
-    parser.add_argument('--device-batch-size', type=int, default=32, help='Per-device batch size for BPB evaluation')
-    parser.add_argument('--split-tokens', type=int, default=40*524288, help='Number of tokens to evaluate per split for BPB')
-    parser.add_argument('--device-type', type=str, default='', help='cuda|cpu|mps (empty = autodetect)')
+    parser.add_argument('--eval', type=str, default=CFG["eval"], help='Comma-separated evaluations to run: core,bpb,sample (default: all)')
+    parser.add_argument('--model-tag', type=str, default=CFG["model_tag"], help='rustchat model tag to identify the checkpoint directory')
+    parser.add_argument('--step', type=int, default=CFG["step"], help='Model step to load (default = last)')
+    parser.add_argument('--max-per-task', type=int, default=CFG["max_per_task"], help='Max examples per CORE task (-1 = all)')
+    parser.add_argument('--device-batch-size', type=int, default=CFG["device_batch_size"], help='Per-device batch size for BPB evaluation')
+    parser.add_argument('--split-tokens', type=int, default=CFG["split_tokens"], help='Number of tokens to evaluate per split for BPB')
+    parser.add_argument('--device-type', type=str, default=CFG["device_type"], help='cuda|cpu|mps (empty = autodetect)')
     args = parser.parse_args()
 
     # Parse evaluation modes

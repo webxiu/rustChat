@@ -20,6 +20,7 @@ RustChat 为了让多轮聊天模型只加载一次，用这个脚本常驻：
 
 import argparse
 import json
+import math
 import os
 import sys
 import traceback
@@ -39,8 +40,19 @@ def main():
     proto_in = sys.stdin
     sys.stdout = sys.stderr
 
+    def _clean(o):
+        # json.dumps 默认会把 inf/nan 写成非标准的 Infinity/NaN（如 val_bpb=Infinity），
+        # Rust 端 serde_json 严格解析会失败、事件丢失；统一清洗成 null
+        if isinstance(o, float):
+            return o if math.isfinite(o) else None
+        if isinstance(o, dict):
+            return {k: _clean(v) for k, v in o.items()}
+        if isinstance(o, (list, tuple)):
+            return [_clean(v) for v in o]
+        return o
+
     def emit(obj):
-        proto_out.write(json.dumps(obj, ensure_ascii=False) + "\n")
+        proto_out.write(json.dumps(_clean(obj), ensure_ascii=False) + "\n")
         proto_out.flush()
 
     def fail(msg):

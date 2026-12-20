@@ -1,12 +1,10 @@
-//! env.rs —— 环境探测：工程目录、venv、缓存目录、数据 / 分词器 / checkpoint 扫描
-//!
-//! 全部只读磁盘，不启动长任务；给左侧「连接与环境」卡片和右侧聊天模型下拉框供数据。
+//! 环境探测：工程目录、Python / venv、工作区目录，以及数据集 / 分词器 / checkpoint 扫描。
 
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// 从 exe 往上找带 Cargo.toml 的那层 = 本项目根目录
+/// 从 exe 往上找带 Cargo.toml 的目录 = 项目根目录
 pub fn default_root() -> PathBuf {
     if let Ok(exe) = std::env::current_exe() {
         let mut dir = exe.parent();
@@ -20,12 +18,12 @@ pub fn default_root() -> PathBuf {
     PathBuf::from(".")
 }
 
-/// 默认工程目录 = 本项目根目录（RustChat 自带 rustchat 包 / scripts / tasks）
+/// 默认工程目录 = 项目根目录
 pub fn default_project_dir(root: &Path) -> PathBuf {
     root.to_path_buf()
 }
 
-/// 默认缓存根目录：RUSTCHAT_BASE_DIR > %USERPROFILE%\.cache\rustChat
+/// 默认缓存根目录：RUSTCHAT_BASE_DIR，否则 ~/.cache/rustChat
 pub fn default_base_dir() -> PathBuf {
     if let Ok(v) = std::env::var("RUSTCHAT_BASE_DIR") {
         if !v.trim().is_empty() {
@@ -42,7 +40,7 @@ pub fn default_base_dir() -> PathBuf {
     }
 }
 
-/// 选 Python：自定义路径 > 工程\.venv\Scripts\python.exe > 非 Windows 的 bin/python > "python"
+/// 选 Python：自定义路径 > 工程 .venv > 系统 python / python3
 pub fn resolve_python(project_dir: &Path, custom: &str) -> PathBuf {
     let c = custom.trim();
     if !c.is_empty() {
@@ -56,10 +54,35 @@ pub fn resolve_python(project_dir: &Path, custom: &str) -> PathBuf {
     if unix.is_file() {
         return unix;
     }
-    PathBuf::from("python")
+    if cfg!(windows) {
+        PathBuf::from("python")
+    } else {
+        PathBuf::from("python3")
+    }
 }
 
-/// 聊天桥脚本：项目根下 bridge\rustchat_bridge.py
+/// 工作区固定的 6 个子目录（目录名, 说明）
+pub const WORKSPACE_DIRS: [(&str, &str); 6] = [
+    ("base_data_climbmix", "官方数据分片"),
+    ("datasets", "自定义数据集"),
+    ("tokenizer", "词表"),
+    ("base_checkpoints", "预训练 checkpoint"),
+    ("chatsft_checkpoints", "SFT checkpoint"),
+    ("chatrl_checkpoints", "RL checkpoint"),
+];
+
+/// 一次性建好工作区的 6 个子目录
+pub fn ensure_workspace(base_dir: &Path) -> Result<(), String> {
+    std::fs::create_dir_all(base_dir)
+        .map_err(|e| format!("创建工作区失败：{}：{e}", base_dir.display()))?;
+    for (sub, _) in WORKSPACE_DIRS {
+        let p = base_dir.join(sub);
+        std::fs::create_dir_all(&p).map_err(|e| format!("创建目录失败：{}：{e}", p.display()))?;
+    }
+    Ok(())
+}
+
+/// 聊天桥脚本路径：<项目根>/bridge/rustchat_bridge.py
 pub fn bridge_script(root: &Path) -> PathBuf {
     root.join("bridge").join("rustchat_bridge.py")
 }
@@ -136,7 +159,7 @@ pub fn datasets_root(base_dir: &Path) -> PathBuf {
     base_dir.join("datasets")
 }
 
-/// 某个自定义数据集的目录：base_dir/datasets/<name>
+/// 某个自定义数据集的目录：data
 pub fn dataset_dir(base_dir: &Path, name: &str) -> PathBuf {
     datasets_root(base_dir).join(name)
 }
@@ -151,7 +174,7 @@ pub fn tokenizer_dir_for(base_dir: &Path, dataset: &str) -> PathBuf {
     }
 }
 
-/// 用系统文件管理器打开目录（不存在先创建，避免打开失败）
+/// 用系统文件管理器打开目录（不存在则先创建）
 pub fn open_dir(path: &Path) -> Result<(), String> {
     std::fs::create_dir_all(path).map_err(|e| format!("创建目录失败：{}：{e}", path.display()))?;
     #[cfg(target_os = "windows")]
@@ -165,7 +188,7 @@ pub fn open_dir(path: &Path) -> Result<(), String> {
         .map_err(|e| format!("打开目录失败：{}：{e}", path.display()))
 }
 
-/// 一个自定义数据集的信息（数据页下拉框 / 状态行用）
+/// 一个自定义数据集的信息
 #[derive(Clone)]
 pub struct DatasetInfo {
     pub name: String,
@@ -175,7 +198,7 @@ pub struct DatasetInfo {
     pub tokenizer_ok: bool,
 }
 
-/// 扫 base_dir/datasets 下已导入的数据集（只列带 parquet 分片的目录），按名字排序
+/// 扫描 base_dir/datasets 下已导入的数据集（只列带 parquet 分片的目录），按名字排序
 pub fn scan_datasets(base_dir: &Path) -> Vec<DatasetInfo> {
     let mut out = Vec::new();
     let Ok(rd) = std::fs::read_dir(datasets_root(base_dir)) else {
@@ -214,7 +237,7 @@ pub fn scan_datasets(base_dir: &Path) -> Vec<DatasetInfo> {
     out
 }
 
-/// 删除一个自定义数据集：datasets/<name> + 它的词表 tokenizer/<name>
+/// 删除一个自定义数据集：datasets/<name> 及其词表 tokenizer/<name>
 pub fn delete_dataset(base_dir: &Path, name: &str) -> Result<Vec<PathBuf>, String> {
     let n = name.trim();
     if n.is_empty() || n.contains('\\') || n.contains('/') || n == "." || n == ".." {
@@ -255,7 +278,7 @@ fn tags_in(dir: &Path) -> usize {
     subdirs(dir)
 }
 
-/// 一个 checkpoint 目录里的模型信息（按 source + tag 聚合所有 step）
+/// 一个模型的信息（按 source + tag 聚合所有 step）
 #[derive(Clone)]
 pub struct ModelInfo {
     /// base | sft | rl
@@ -274,7 +297,7 @@ pub fn checkpoints_root(base_dir: &Path, source: &str) -> PathBuf {
     base_dir.join(sub)
 }
 
-/// 扫所有 checkpoint 目录：每个 source/tag 一条，latest_step 取目录里最大步数
+/// 扫描所有 checkpoint 目录：每个 source/tag 一条，latest_step 取最大步数
 pub fn scan_models(base_dir: &Path) -> Vec<ModelInfo> {
     let mut out = Vec::new();
     for source in ["base", "sft", "rl"] {
@@ -302,7 +325,7 @@ pub fn scan_models(base_dir: &Path) -> Vec<ModelInfo> {
     out
 }
 
-/// 读 tag 目录下的 meta_<step>.json：取最大 step 和它的 val_bpb
+/// 读 tag 目录下的 meta_<step>.json：取最大 step 及其 val_bpb
 fn read_tag_meta(dir: &Path) -> (u64, Option<f64>) {
     let Ok(rd) = std::fs::read_dir(dir) else {
         return (0, None);
@@ -348,7 +371,7 @@ pub fn list_steps(base_dir: &Path, source: &str, tag: &str) -> Vec<u64> {
     steps
 }
 
-/// 删除某个 source 下的某个 tag（整目录），返回删掉的文件系统路径
+/// 删除某个 source 下的某个 tag 目录，返回删除的路径
 pub fn delete_model(base_dir: &Path, source: &str, tag: &str) -> Result<PathBuf, String> {
     let dir = checkpoints_root(base_dir, source).join(tag);
     if !dir.exists() {
@@ -359,12 +382,12 @@ pub fn delete_model(base_dir: &Path, source: &str, tag: &str) -> Result<PathBuf,
     Ok(dir)
 }
 
-/// 给界面显示：把 HOME 路径缩写成 ~ 吗？不用，直接显示真实路径更可信
+/// 规范化路径输入（去首尾空白）
 pub fn norm_path(p: &str) -> PathBuf {
     PathBuf::from(p.trim())
 }
 
-/// 模型下拉框里的一项显示文案（chat 面板 + 删除确认共用）
+/// 模型下拉框里的一项显示文案
 pub fn model_label(m: &ModelInfo) -> String {
     let bpb = m
         .val_bpb

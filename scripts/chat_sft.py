@@ -11,6 +11,10 @@ torchrun --standalone --nproc_per_node=8 -m scripts.chat_sft -- --device-batch-s
 
 import gc
 import argparse
+try:  # 引擎端参数默认值总表（唯一来源，见 scripts/config.py；界面跑时以 src/params.rs 为准）
+    from scripts.config import CHAT_SFT as CFG
+except ImportError:  # 兼容 python scripts/xxx.py 直接运行
+    from config import CHAT_SFT as CFG
 import os
 os.environ["PYTORCH_ALLOC_CONF"] = "expandable_segments:True"
 import time
@@ -34,36 +38,36 @@ from tasks.smoltalk import SmolTalk
 # CLI arguments
 parser = argparse.ArgumentParser(description="Supervised fine-tuning (SFT) the model")
 # Logging
-parser.add_argument("--run", type=str, default="dummy", help="wandb run name ('dummy' disables wandb logging)")
+parser.add_argument("--run", type=str, default=CFG["run"], help="wandb run name ('dummy' disables wandb logging)")
 # Runtime
-parser.add_argument("--device-type", type=str, default="", help="cuda|cpu|mps (empty = autodetect)")
+parser.add_argument("--device-type", type=str, default=CFG["device_type"], help="cuda|cpu|mps (empty = autodetect)")
 # Model loading
-parser.add_argument("--model-tag", type=str, default=None, help="model tag to load from")
-parser.add_argument("--model-step", type=int, default=None, help="model step to load from")
-parser.add_argument("--load-optimizer", type=int, default=1, help="warm-start optimizer from pretrained checkpoint (0=no, 1=yes)")
+parser.add_argument("--model-tag", type=str, default=CFG["model_tag"], help="model tag to load from")
+parser.add_argument("--model-step", type=int, default=CFG["model_step"], help="model step to load from")
+parser.add_argument("--load-optimizer", type=int, default=CFG["load_optimizer"], help="warm-start optimizer from pretrained checkpoint (0=no, 1=yes)")
 # Training horizon
-parser.add_argument("--num-iterations", type=int, default=-1, help="number of optimization steps (-1 = full epoch)")
+parser.add_argument("--num-iterations", type=int, default=CFG["num_iterations"], help="number of optimization steps (-1 = full epoch)")
 # Batch sizes (default: inherit from pretrained checkpoint)
-parser.add_argument("--max-seq-len", type=int, default=None, help="max context length (default: inherit from pretrain)")
-parser.add_argument("--device-batch-size", type=int, default=None, help="per-device batch size (default: inherit from pretrain)")
-parser.add_argument("--total-batch-size", type=int, default=None, help="total batch size in tokens (default: inherit from pretrain)")
+parser.add_argument("--max-seq-len", type=int, default=CFG["max_seq_len"], help="max context length (default: inherit from pretrain)")
+parser.add_argument("--device-batch-size", type=int, default=CFG["device_batch_size"], help="per-device batch size (default: inherit from pretrain)")
+parser.add_argument("--total-batch-size", type=int, default=CFG["total_batch_size"], help="total batch size in tokens (default: inherit from pretrain)")
 # Optimization (default: inherit from pretrained checkpoint)
-parser.add_argument("--embedding-lr", type=float, default=None, help="learning rate for embedding parameters (Adam) (default: inherit from pretrain)")
-parser.add_argument("--unembedding-lr", type=float, default=None, help="learning rate for unembedding parameters (Adam) (default: inherit from pretrain)")
-parser.add_argument("--matrix-lr", type=float, default=None, help="learning rate for matrix parameters (Muon) (default: inherit from pretrain)")
-parser.add_argument("--init-lr-frac", type=float, default=0.8, help="initial LR as fraction of base LR")
-parser.add_argument("--warmup-ratio", type=float, default=0.0, help="ratio of iterations for LR warmup")
-parser.add_argument("--warmdown-ratio", type=float, default=0.5, help="ratio of iterations for LR warmdown")
-parser.add_argument("--final-lr-frac", type=float, default=0.0, help="final LR as fraction of initial LR")
+parser.add_argument("--embedding-lr", type=float, default=CFG["embedding_lr"], help="learning rate for embedding parameters (Adam) (default: inherit from pretrain)")
+parser.add_argument("--unembedding-lr", type=float, default=CFG["unembedding_lr"], help="learning rate for unembedding parameters (Adam) (default: inherit from pretrain)")
+parser.add_argument("--matrix-lr", type=float, default=CFG["matrix_lr"], help="learning rate for matrix parameters (Muon) (default: inherit from pretrain)")
+parser.add_argument("--init-lr-frac", type=float, default=CFG["init_lr_frac"], help="initial LR as fraction of base LR")
+parser.add_argument("--warmup-ratio", type=float, default=CFG["warmup_ratio"], help="ratio of iterations for LR warmup")
+parser.add_argument("--warmdown-ratio", type=float, default=CFG["warmdown_ratio"], help="ratio of iterations for LR warmdown")
+parser.add_argument("--final-lr-frac", type=float, default=CFG["final_lr_frac"], help="final LR as fraction of initial LR")
 # Evaluation
-parser.add_argument("--eval-every", type=int, default=200, help="evaluate val bpb every N steps (-1 = disable)")
-parser.add_argument("--eval-tokens", type=int, default=40*524288, help="number of tokens to evaluate val loss on")
-parser.add_argument("--chatcore-every", type=int, default=200, help="evaluate ChatCORE metric every N steps (-1 = disable)")
-parser.add_argument("--chatcore-max-cat", type=int, default=-1, help="max problems per categorical task for ChatCORE")
-parser.add_argument("--chatcore-max-sample", type=int, default=24, help="max problems per generative task for ChatCORE")
+parser.add_argument("--eval-every", type=int, default=CFG["eval_every"], help="evaluate val bpb every N steps (-1 = disable)")
+parser.add_argument("--eval-tokens", type=int, default=CFG["eval_tokens"], help="number of tokens to evaluate val loss on")
+parser.add_argument("--chatcore-every", type=int, default=CFG["chatcore_every"], help="evaluate ChatCORE metric every N steps (-1 = disable)")
+parser.add_argument("--chatcore-max-cat", type=int, default=CFG["chatcore_max_cat"], help="max problems per categorical task for ChatCORE")
+parser.add_argument("--chatcore-max-sample", type=int, default=CFG["chatcore_max_sample"], help="max problems per generative task for ChatCORE")
 # Data mixture
-parser.add_argument("--mmlu-epochs", type=int, default=3, help="number of epochs of MMLU in training mixture (teaches Multiple Choice)")
-parser.add_argument("--gsm8k-epochs", type=int, default=4, help="number of epochs of GSM8K in training mixture (teaches Math and Tool Use)")
+parser.add_argument("--mmlu-epochs", type=int, default=CFG["mmlu_epochs"], help="number of epochs of MMLU in training mixture (teaches Multiple Choice)")
+parser.add_argument("--gsm8k-epochs", type=int, default=CFG["gsm8k_epochs"], help="number of epochs of GSM8K in training mixture (teaches Math and Tool Use)")
 args = parser.parse_args()
 user_config = vars(args).copy()
 # -----------------------------------------------------------------------------
@@ -149,7 +153,7 @@ if args.load_optimizer:
         print0("WARNING: optimizer checkpoint not found, starting with fresh optimizer (slightly worse)")
 
 # GradScaler for fp16 training (bf16/fp32 don't need it)
-scaler = torch.amp.GradScaler() if COMPUTE_DTYPE == torch.float16 else None
+scaler = (getattr(torch.amp, 'GradScaler', torch.cuda.amp.GradScaler)() if COMPUTE_DTYPE == torch.float16 else None)  # torch<2.3 没有 torch.amp.GradScaler
 if scaler is not None:
     print0("GradScaler enabled for fp16 training")
 
@@ -244,6 +248,18 @@ def sft_data_generator_bos_bestfit(split, buffer_size=100):
                     mask_row.extend(conv_mask)
                     consumed += ddp_world_size  # Track actual consumption
                 else:
+                    if not row:
+                        # 防御：行还是空的，说明缓冲区里所有对话都比 max_seq_len 长
+                        # （常见于 max-seq-len 设得小、或分词器对英文编码很长时）。
+                        # 整行 padding 会让整批 target 全为 -1，cross_entropy 求 mean 得 NaN。
+                        # 这里强制取最短的一条、截取尾部 remaining 个 token 放入（助手回复通常在尾部）。
+                        min_idx = min(range(len(conv_buffer)), key=lambda i: len(conv_buffer[i][0]))
+                        conv, conv_mask = conv_buffer.pop(min_idx)
+                        conv, conv_mask = conv[-remaining:], conv_mask[-remaining:]
+                        row.extend(conv)
+                        mask_row.extend(conv_mask)
+                        consumed += ddp_world_size
+                        continue
                     # No conversation fits - pad the remainder instead of cropping
                     # This ensures we never discard any tokens
                     content_len = len(row)
@@ -424,6 +440,14 @@ while True:
     synchronize()
     t0 = time.time()
     for micro_step in range(grad_accum_steps):
+        # 防御：若整批 target 全是 -1（没有可学的 assistant token），loss 会算成 NaN
+        # 并污染权重。跳过这些批次换下一批（正常不该发生，是被截断/空批的兜底）。
+        tries = 0
+        while int((y != -1).sum()) == 0 and tries < 50:
+            tries += 1
+            x, y = next(train_loader)
+        if tries:
+            print0(f"step {step:05d} | 跳过 {tries} 条全 mask 批次（无有效 target）")
         loss = model(x, y)
         train_loss = loss.detach() # for logging
         loss = loss / grad_accum_steps # each .backward() is a grad sum => normalize loss here
@@ -448,7 +472,14 @@ while True:
         scaler.step(optimizer)
         scaler.update()
     else:
-        optimizer.step()
+        bad_grad = any(
+            p_.grad is not None and not torch.isfinite(p_.grad).all()
+            for p_ in orig_model.parameters()
+        )
+        if bad_grad:
+            print0(f"step {step:05d} | 检测到非有限梯度，跳过本步参数更新（避免 NaN 污染权重）")
+        else:
+            optimizer.step()
     model.zero_grad(set_to_none=True)
     synchronize()
     t1 = time.time()

@@ -1,12 +1,7 @@
-//! theme.rs —— 重新设计的视觉系统：深紫夜色 + 圆角卡片 + 统一控件
-//!
-//! 与 rustGPT（蓝强调色）区分开，RustChat 用紫罗兰强调色；底色仍是三档明暗
-//! （窗口 BG / 卡片 CARD / 输入井 FIELD），不靠描边和阴影堆层级。
-//! 所有控件尺寸、行高、字号集中在这里，guzi/gui 与 forms 只管摆内容。
+//! 视觉主题：深色 + 圆角卡片 + 统一控件，颜色 / 字体 / 间距都集中在这里。
 
 use eframe::egui::{self, Color32, FontData, FontFamily, RichText, ScrollArea, Stroke, Vec2};
 use std::collections::HashMap;
-use std::ops::RangeInclusive;
 
 pub const BG: Color32 = Color32::from_rgb(18, 18, 26);
 pub const CARD: Color32 = Color32::from_rgb(27, 27, 39);
@@ -21,12 +16,12 @@ pub const ON_ACCENT: Color32 = Color32::from_rgb(14, 12, 24);
 pub const WARN: Color32 = Color32::from_rgb(240, 190, 110);
 pub const ERR: Color32 = Color32::from_rgb(245, 130, 130);
 pub const OK: Color32 = Color32::from_rgb(112, 202, 148);
-/// 用户聊天气泡底色（比 ACCENT_DIM 再亮一点，和助手气泡拉开）
+/// 用户聊天气泡底色
 pub const BUBBLE_USER: Color32 = Color32::from_rgb(62, 52, 124);
 
 pub const R_CARD: u8 = 14;
 pub const R_WIDGET: u8 = 8;
-/// 参数行左标签宽：最长的是 core_metric_max_per_task 这类 CLI 名
+/// 参数行左标签宽
 pub const LABEL_W: f32 = 172.0;
 pub const ROW_H: f32 = 32.0;
 
@@ -51,14 +46,13 @@ impl Level {
     }
 }
 
-/// 深色 + 圆角卡片这套外观的入口
+/// 应用深色主题的入口
 pub fn apply_style(ctx: &egui::Context) {
     apply_look(ctx);
     apply_fonts(ctx);
 }
 
-/// 一次把颜色、圆角、间距、字号全部贴好；eframe 起来之后可能按系统主题重置 style，
-/// 所以可能被反复调用，必须便宜（字体只挂一次）
+/// 设置颜色、圆角、间距与字号（可能被反复调用）
 pub fn apply_look(ctx: &egui::Context) {
     let mut v = egui::Visuals::dark();
     v.window_fill = BG;
@@ -99,7 +93,6 @@ pub fn apply_look(ctx: &egui::Context) {
     ] {
         w.corner_radius = egui::CornerRadius::same(R_WIDGET);
     }
-    // egui 0.38 按主题存两套 style，set_visuals 只写当前那套；两套都写再把主题钉死 Dark
     ctx.set_theme(egui::Theme::Dark);
     for theme in [egui::Theme::Light, egui::Theme::Dark] {
         ctx.set_visuals_of(theme, v.clone());
@@ -132,23 +125,21 @@ pub fn apply_look(ctx: &egui::Context) {
 
 fn apply_fonts(ctx: &egui::Context) {
     let mut fonts = egui::FontDefinitions::default();
-    // 候选按平台分组，循环里第一个 read 成功的就用，所以同平台上排前的优先；
-    // macOS 用 PingFang/Hiragino/STHeiti/Songti（系统自带，无需用户安装），
-    // 末尾再兜一个跨平台常见的 Arial Unicode / Noto CJK。
+    // 按平台依次尝试系统 CJK 字体，第一个能读到的生效
     for candidate in [
         // Windows
         "C:/Windows/Fonts/simhei.ttf",
         "C:/Windows/Fonts/NotoSansSC-VF.ttf",
         "C:/Windows/Fonts/STZHONGS.TTF",
         "C:/Windows/Fonts/simsun.ttc",
-        // macOS（PingFang 是 10.11+ 默认中文系统字体）
+        // macOS
         "/System/Library/Fonts/PingFang.ttc",
         "/System/Library/Fonts/Hiragino Sans GB.ttc",
         "/System/Library/Fonts/STHeiti Medium.ttc",
         "/System/Library/Fonts/STHeiti Light.ttc",
         "/System/Library/Fonts/Supplemental/Songti.ttc",
         "/Library/Fonts/Arial Unicode.ttf",
-        // Linux 常见 CJK 兜底
+        // Linux
         "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
         "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
     ] {
@@ -169,7 +160,7 @@ fn apply_fonts(ctx: &egui::Context) {
     ctx.set_fonts(fonts);
 }
 
-/// 分组卡片：铺满面板宽、圆角 + 标题行「序号小块 + 标题」
+/// 分组卡片：圆角 + 标题行「序号小块 + 标题」
 pub fn card(ui: &mut egui::Ui, badge: &str, title: &str, add: impl FnOnce(&mut egui::Ui)) {
     egui::Frame::new()
         .fill(CARD)
@@ -193,14 +184,14 @@ pub fn card(ui: &mut egui::Ui, badge: &str, title: &str, add: impl FnOnce(&mut e
     ui.add_space(12.0);
 }
 
-/// 同一张卡片里的小节标题（表单参数多时分段，比一堵墙好扫）
+/// 同一张卡片里的小节标题
 pub fn sub_head(ui: &mut egui::Ui, title: &str) {
     ui.add_space(6.0);
     ui.label(RichText::new(title).size(13.0).strong().color(ACCENT));
     ui.add_space(2.0);
 }
 
-/// 输入框那口「井」
+/// 输入框外框
 pub fn field_frame() -> egui::Frame {
     egui::Frame::new()
         .fill(FIELD)
@@ -209,7 +200,7 @@ pub fn field_frame() -> egui::Frame {
         .stroke(Stroke::new(1.0, LINE_C))
 }
 
-/// 主按钮：卡片里唯一一个，居中、定宽、强调色实心
+/// 卡片主按钮：居中、定宽、强调色实心
 pub fn primary(ui: &mut egui::Ui, text: &str, enabled: bool) -> egui::Response {
     let (fill, fg) = if enabled {
         (ACCENT, ON_ACCENT)
@@ -232,7 +223,7 @@ pub fn primary(ui: &mut egui::Ui, text: &str, enabled: bool) -> egui::Response {
     resp.unwrap()
 }
 
-/// 行内小号强调按钮（聊天面板用，不居中不占整行）
+/// 行内小号强调按钮
 pub fn accent_btn(ui: &mut egui::Ui, text: &str, enabled: bool) -> egui::Response {
     let (fill, fg) = if enabled {
         (ACCENT, ON_ACCENT)
@@ -247,7 +238,7 @@ pub fn accent_btn(ui: &mut egui::Ui, text: &str, enabled: bool) -> egui::Respons
     )
 }
 
-/// 次要按钮：不填色、字压成次要色
+/// 次要按钮：不填色
 pub fn ghost(ui: &mut egui::Ui, text: &str) -> egui::Response {
     ui.add(egui::Button::new(RichText::new(text).color(MUTED)))
 }
@@ -285,7 +276,7 @@ pub fn scroll_reserve(ui: &egui::Ui) -> f32 {
     }
 }
 
-/// 自绘下拉：定宽按钮 + 弹层 + 自己铺的列表
+/// 自绘下拉：定宽按钮 + 弹层列表
 pub fn dropdown_ui(
     ui: &mut egui::Ui,
     selected: &str,
@@ -372,19 +363,20 @@ pub fn status_pill(
                         );
                     }
                     if let Some(l) = loss {
-                        ui.label(
-                            RichText::new(format!("loss {l:.4}"))
-                                .monospace()
-                                .size(13.0)
-                                .color(ACCENT),
-                        );
+                        // NaN / inf 显示成占位符
+                        let (text, color) = if l.is_finite() {
+                            (format!("loss {l:.4}"), ACCENT)
+                        } else {
+                            ("loss —".to_string(), ERR)
+                        };
+                        ui.label(RichText::new(text).monospace().size(13.0).color(color));
                     }
                 }
             });
         });
 }
 
-/// 参数行左标签：定宽定高，太长的截断（悬停提示里能看到完整名，说明窗里也有）
+/// 参数行左标签：定宽定高，过长截断（悬停可看完整名）
 pub fn label_cell(ui: &mut egui::Ui, text: &str) {
     let resp = ui.add_sized(
         Vec2::new(LABEL_W, ROW_H),
@@ -397,29 +389,31 @@ pub fn label_cell(ui: &mut egui::Ui, text: &str) {
     }
 }
 
-/// 数字行：文本输入 + 范围占位提示，打字能解析就实时回写，失焦后回填真值
+/// 数字行：按 key 取注册表标签与范围，实时回写，失焦回填真值
 pub fn int_row(
     ui: &mut egui::Ui,
     key: &str,
-    label: &str,
     v: &mut i64,
-    range: RangeInclusive<i64>,
     drafts: &mut HashMap<String, String>,
 ) {
+    let spec = crate::params::spec(key);
+    let crate::params::Kind::Int { min, max } = spec.kind else {
+        panic!("int_row 用在了非 Int 参数上：{key}");
+    };
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 8.0;
-        label_cell(ui, label);
+        label_cell(ui, spec.label);
         let draft = drafts
             .entry(key.to_string())
             .or_insert_with(|| v.to_string());
         let resp = ui.add_sized(
             Vec2::new(150.0, ROW_H),
             egui::TextEdit::singleline(draft)
-                .hint_text(format!("范围 {}~{}", range.start(), range.end()))
+                .hint_text(format!("范围 {min}~{max}"))
                 .frame(field_frame()),
         );
         if let Ok(n) = draft.trim().parse::<i64>() {
-            *v = n.clamp(*range.start(), *range.end());
+            *v = n.clamp(min, max);
         }
         if resp.lost_focus() {
             *draft = v.to_string();
@@ -427,45 +421,56 @@ pub fn int_row(
     });
 }
 
-/// 浮点行：DragValue（可点进去直接输入）
-pub fn float_row(
-    ui: &mut egui::Ui,
-    label: &str,
-    v: &mut f64,
-    speed: f64,
-    range: RangeInclusive<f64>,
-    decimals: usize,
-) {
+/// 浮点行：按 key 取注册表标签 / 范围 / 步长 / 小数位
+pub fn float_row(ui: &mut egui::Ui, key: &str, v: &mut f64) {
+    let spec = crate::params::spec(key);
+    let crate::params::Kind::Float {
+        min,
+        max,
+        step,
+        decimals,
+    } = spec.kind
+    else {
+        panic!("float_row 用在了非 Float 参数上：{key}");
+    };
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 8.0;
-        label_cell(ui, label);
+        label_cell(ui, spec.label);
         ui.add_sized(
             Vec2::new(150.0, ROW_H),
             egui::DragValue::new(v)
-                .speed(speed)
-                .range(range)
+                .speed(step)
+                .range(min..=max)
                 .max_decimals(decimals),
         );
     });
 }
 
-/// 比例/小数滑条行
-pub fn slider_row(ui: &mut egui::Ui, label: &str, v: &mut f64, range: RangeInclusive<f64>) {
+/// 比例滑条行：按 key 取注册表标签，范围 0..=1
+pub fn slider_row(ui: &mut egui::Ui, key: &str, v: &mut f64) {
+    let spec = crate::params::spec(key);
+    let crate::params::Kind::Slider = spec.kind else {
+        panic!("slider_row 用在了非 Slider 参数上：{key}");
+    };
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 8.0;
-        label_cell(ui, label);
+        label_cell(ui, spec.label);
         ui.add_sized(
             Vec2::new(200.0, ROW_H),
-            egui::Slider::new(v, range).max_decimals(2),
+            egui::Slider::new(v, 0.0..=1.0).max_decimals(2),
         );
     });
 }
 
-/// 文本行：标签 + 单行输入框（吃满剩余宽）
-pub fn text_row(ui: &mut egui::Ui, label: &str, v: &mut String, hint: &str) {
+/// 文本行：按 key 取注册表标签与 hint
+pub fn text_row(ui: &mut egui::Ui, key: &str, v: &mut String) {
+    let spec = crate::params::spec(key);
+    let crate::params::Kind::Text { hint } = spec.kind else {
+        panic!("text_row 用在了非 Text 参数上：{key}");
+    };
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 8.0;
-        label_cell(ui, label);
+        label_cell(ui, spec.label);
         ui.add(
             egui::TextEdit::singleline(v)
                 .hint_text(hint)
@@ -475,17 +480,16 @@ pub fn text_row(ui: &mut egui::Ui, label: &str, v: &mut String, hint: &str) {
     });
 }
 
-/// 下拉选择行：options = [(值, 显示文案)]
-pub fn combo_row(
-    ui: &mut egui::Ui,
-    label: &str,
-    selected: &mut String,
-    options: &[(&str, &str)],
-    width: f32,
-) {
+/// 下拉选择行：按 key 取注册表标签与选项
+pub fn combo_row(ui: &mut egui::Ui, key: &str, selected: &mut String) {
+    let spec = crate::params::spec(key);
+    let crate::params::Kind::Combo(options) = spec.kind else {
+        panic!("combo_row 用在了非 Combo 参数上：{key}");
+    };
+    let width = 210.0;
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 8.0;
-        label_cell(ui, label);
+        label_cell(ui, spec.label);
         let cur_label = options
             .iter()
             .find(|(v, _)| *v == selected.as_str())
@@ -525,7 +529,7 @@ pub fn note(ui: &mut egui::Ui, text: &str, color: Color32) {
     ui.label(RichText::new(text).size(12.5).color(color));
 }
 
-/// `step 12: loss …` 里的序号补齐到 4 位，等宽字体下列自然对齐
+/// `step 12: loss …` 里的序号补齐到 4 位，等宽字体下对齐
 pub fn align_log_line(text: &str) -> String {
     for key in ["step ", "Step ", "iter "] {
         if let Some(rest) = text.strip_prefix(key) {
@@ -592,7 +596,7 @@ pub fn draw_curve(ui: &mut egui::Ui, curve: &[f32]) {
             Stroke::new(1.0, LINE_C),
         );
     }
-    // 点多的时候按宽度抽稀，免得每帧几千段折线
+    // 点多时按宽度抽稀
     let max_pts = 400usize;
     let pts: Vec<egui::Pos2> = if curve.len() <= max_pts {
         curve
@@ -640,7 +644,7 @@ pub fn draw_curve(ui: &mut egui::Ui, curve: &[f32]) {
     );
 }
 
-/// 让 ScrollArea 在需要时可用（keep egui import used in non-test builds）
+/// 空纵向滚动区（占位）
 #[allow(dead_code)]
 pub fn vertical_scroll() -> ScrollArea {
     ScrollArea::vertical()

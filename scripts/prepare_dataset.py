@@ -12,6 +12,10 @@
   python -u -m scripts.prepare_dataset --name <数据集名> --text-file <utf-8 文本文件>
 """
 import argparse
+try:  # 引擎端参数默认值总表（唯一来源，见 scripts/config.py；界面跑时以 src/params.rs 为准）
+    from scripts.config import PREPARE_DATASET as CFG
+except ImportError:  # 兼容 python scripts/xxx.py 直接运行
+    from config import PREPARE_DATASET as CFG
 import datetime
 import json
 import os
@@ -76,8 +80,8 @@ def main():
     parser = argparse.ArgumentParser(description="Prepare a custom pretraining dataset (parquet)")
     parser.add_argument("--name", type=str, required=True, help="数据集目录名")
     src = parser.add_mutually_exclusive_group(required=True)
-    src.add_argument("--file", type=str, default=None, help="文本文件路径（UTF-8 / GBK / Big5）")
-    src.add_argument("--text-file", type=str, default=None, help="已按 UTF-8 保存的文本文件（粘贴文本用）")
+    src.add_argument("--file", type=str, default=CFG["file"], help="文本文件路径（UTF-8 / GBK / Big5）")
+    src.add_argument("--text-file", type=str, default=CFG["text_file"], help="已按 UTF-8 保存的文本文件（粘贴文本用）")
     args = parser.parse_args()
 
     name = args.name.strip()

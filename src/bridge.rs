@@ -1,7 +1,4 @@
-//! bridge.rs —— 常驻 Python 对话桥的管理
-//!
-//! 子进程跑 bridge/rustchat_bridge.py：stdin 写 JSON 命令，stdout 读 JSON 事件，
-//! stderr 当普通日志。读取在两个后台线程里；界面每帧 poll 事件即可，不阻塞。
+//! 常驻 Python 对话桥 ChatProc 的管理：stdin 写 JSON 命令，stdout 读 JSON 事件。
 
 use crate::env;
 use crate::jobs;
@@ -75,10 +72,22 @@ fn spawn_reader<R: Read + Send + 'static>(
                         let _ = event_tx.send(ChatEvent::Stderr(text));
                         continue;
                     }
-                    // stdout 协议行：不是 JSON 的当普通日志转出去
-                    let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) else {
-                        let _ = event_tx.send(ChatEvent::Stderr(text));
-                        continue;
+                    // 非 JSON 行当普通日志转发；Infinity/NaN 替换成 null 后重试解析
+                    let v = match serde_json::from_str::<serde_json::Value>(&text) {
+                        Ok(v) => v,
+                        Err(_) => {
+                            let fixed = text
+                                .replace(": Infinity", ": null")
+                                .replace(": -Infinity", ": null")
+                                .replace(": NaN", ": null");
+                            match serde_json::from_str::<serde_json::Value>(&fixed) {
+                                Ok(v) => v,
+                                Err(_) => {
+                                    let _ = event_tx.send(ChatEvent::Stderr(text));
+                                    continue;
+                                }
+                            }
+                        }
                     };
                     let ev = match v.get("type").and_then(|t| t.as_str()).unwrap_or("") {
                         "status" => ChatEvent::Status(s(&v, "msg")),
@@ -114,7 +123,7 @@ fn spawn_reader<R: Read + Send + 'static>(
 }
 
 impl ChatProc {
-    /// 起一个常驻桥进程并立刻开始加载模型（加载完成时发 ChatEvent::Ready）
+    /// 启动常驻桥进程并开始加载模型（完成后发 ChatEvent::Ready）
     pub fn spawn(
         bridge_script: &Path,
         project_dir: &Path,
@@ -201,13 +210,13 @@ impl ChatProc {
         self.write_cmd(serde_json::json!({ "cmd": "clear" }))
     }
 
-    /// 礼貌退出：发 quit 并关掉 stdin（生成中会等当前轮结束，急停用 kill）
+    /// 礼貌退出：发 quit 并关闭 stdin
     pub fn shutdown(&mut self) {
         let _ = self.write_cmd(serde_json::json!({ "cmd": "quit" }));
         self.stdin = None;
     }
 
-    /// 强杀子进程（停止生成 / 切换模型）
+    /// 强杀子进程
     pub fn kill(&mut self) {
         self.stdin = None;
         if !self.exited {
@@ -222,7 +231,7 @@ impl ChatProc {
                 Ok(ev) => out.push(ev),
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => {
-                    // 两个读线程都结束了 = 子进程的管道已关闭，顺手回收退出码
+                    // 读线程结束 = 子进程管道已关闭，回收退出码
                     if !self.exited {
                         self.exited = true;
                         let code = self

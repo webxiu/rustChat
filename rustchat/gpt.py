@@ -40,7 +40,11 @@ class GPTConfig:
 
 
 def norm(x):
-    return F.rms_norm(x, (x.size(-1),)) # note that this will run in bf16, seems ok
+    if hasattr(F, "rms_norm"):
+        return F.rms_norm(x, (x.size(-1),)) # note that this will run in bf16, seems ok
+    # torch < 2.4 兼容（如 Intel Mac 的 2.2.2）：F.rms_norm 还没有，手写等价实现
+    eps = torch.finfo(x.dtype).eps
+    return (x * torch.rsqrt(x.pow(2).mean(dim=-1, keepdim=True) + eps)).to(x.dtype)
 
 class Linear(nn.Linear):
     """nn.Linear that casts weights to match input dtype in forward.

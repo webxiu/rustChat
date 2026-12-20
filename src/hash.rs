@@ -1,16 +1,14 @@
-//! hash.rs —— 手写的 SHA-256（FIPS 180-4），给数据集目录名算内容指纹用。
-//!
-//! 命名规则与 rustGPT 保持一致：文件数据集 = `文件名__sha256前10位`，粘贴文本 = `文本_sha256前6位_时间`。
-//! 这边必须逐字节一致，同一份内容才会落到同名目录 —— 所以按标准自己实现，不引 sha2 这类包。
+//! 手写 SHA-256（FIPS 180-4），给数据集目录名算内容指纹。
+//! 命名规则：文件 = `文件名_sha256前6位`，粘贴文本 = `文本_sha256前6位`。
 
 /// 64 个小写 hex 字符
 pub fn sha256_hex(data: &[u8]) -> String {
     sha256(data).iter().map(|b| format!("{:08x}", b)).collect()
 }
 
-/// 返回 8 个 u32（256 位摘要，大端顺序）
+/// 返回 256 位摘要（8 个 u32，大端顺序）
 pub fn sha256(data: &[u8]) -> [u32; 8] {
-    // 前 64 个素数立方根小数部分的前 32 位（FIPS 180-4 §4.2.3）
+    // SHA-256 常量 K：前 64 个素数立方根小数部分的前 32 位
     const K: [u32; 64] = [
         0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
         0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
@@ -21,12 +19,12 @@ pub fn sha256(data: &[u8]) -> [u32; 8] {
         0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
         0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
     ];
-    // 前 64 个素数平方根小数部分（§4.2.2）
+    // 初始哈希值：前 8 个素数平方根小数部分
     let mut h: [u32; 8] = [
         0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
     ];
 
-    // 消息填充：先补 0x80，再补 0 到长度 ≡ 56 (mod 64)，最后补 64 位大端比特长度
+    // 消息填充：补 0x80，补 0 到长度 ≡ 56 (mod 64)，再补 64 位大端比特长度
     let bit_len = (data.len() as u64).wrapping_mul(8);
     let mut msg = data.to_vec();
     msg.push(0x80);
@@ -75,7 +73,7 @@ pub fn sha256(data: &[u8]) -> [u32; 8] {
 mod tests {
     use super::*;
 
-    /// FIPS 180-4 / NIST 公布的标准测试向量，覆盖空串、短串、跨块的 56 字节串
+    /// 标准测试向量（FIPS 180-4 / NIST）
     #[test]
     fn standard_vectors() {
         assert_eq!(
@@ -90,7 +88,6 @@ mod tests {
             sha256_hex(b"The quick brown fox jumps over the lazy dog"),
             "d7a8fbb307d7809469ca9abcb0082e4f8d5651e46d3cdb762d02d0bf37c9e592"
         );
-        // 56 字节：填充后正好跨两个块，最容易写错的分支
         assert_eq!(
             sha256_hex(b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"),
             "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1"
