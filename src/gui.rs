@@ -15,12 +15,11 @@ use std::sync::Arc;
 
 const MAX_LOG_LINES: usize = 2500;
 const LOG_VIEW: usize = 800;
-const SIDE_W: f32 = 530.0;
+const SIDE_W: f32 = 480.0;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum StageTab {
     Workspace,
-    Data,
     Tok,
     Base,
     Eval,
@@ -31,9 +30,8 @@ pub(crate) enum StageTab {
 }
 
 impl StageTab {
-    pub(crate) const ALL: [StageTab; 9] = [
+    pub(crate) const ALL: [StageTab; 8] = [
         StageTab::Workspace,
-        StageTab::Data,
         StageTab::Tok,
         StageTab::Base,
         StageTab::Eval,
@@ -46,7 +44,6 @@ impl StageTab {
     pub(crate) fn label(self) -> &'static str {
         match self {
             StageTab::Workspace => "工作区",
-            StageTab::Data => "数据",
             StageTab::Tok => "词表",
             StageTab::Base => "预训练",
             StageTab::Eval => "评估",
@@ -703,7 +700,7 @@ impl App {
                 );
                 ui.label(RichText::new(body).color(theme::MUTED).size(13.0));
                 ui.add_space(4.0);
-                ui.label(RichText::new("删掉就找不回来了").color(theme::ERR).size(13.0));
+                ui.label(RichText::new("删除后将无法恢复").color(theme::ERR).size(13.0));
                 if is_current {
                     ui.label(
                         RichText::new("这是当前选中的数据集，删除后会切回官方数据（ClimbMix）")
@@ -713,10 +710,17 @@ impl App {
                 }
                 ui.add_space(10.0);
                 ui.horizontal(|ui| {
+                    let btn_w = 84.0;
+                    let used = btn_w * 2.0 + ui.spacing().item_spacing.x;
+                    ui.add_space((ui.available_width() - used).max(0.0));
                     if ui
                         .add(
-                            egui::Button::new(RichText::new("删除").color(theme::ERR))
-                                .min_size(egui::Vec2::new(76.0, 30.0)),
+                            egui::Button::new(
+                                RichText::new("删除").size(14.0).strong().color(theme::ON_ACCENT),
+                            )
+                            .fill(theme::ERR)
+                            .stroke(egui::Stroke::NONE)
+                            .min_size(egui::Vec2::new(btn_w, 30.0)),
                         )
                         .clicked()
                     {
@@ -724,8 +728,10 @@ impl App {
                     }
                     if ui
                         .add(
-                            egui::Button::new(RichText::new("取消").color(theme::MUTED))
-                                .min_size(egui::Vec2::new(76.0, 30.0)),
+                            egui::Button::new(RichText::new("取消").size(14.0).color(theme::MUTED))
+                                .fill(theme::CARD_ALT)
+                                .stroke(egui::Stroke::NONE)
+                                .min_size(egui::Vec2::new(btn_w, 30.0)),
                         )
                         .clicked()
                     {
@@ -781,12 +787,12 @@ impl App {
                 );
                 ui.add_space(6.0);
                 let body = format!(
-                    "会整个删掉这个目录（含所有步数）：\n{}\nmodel_*.pt / meta_*.json / optim_*_rank*.pt",
+                    "会整个删掉这个目录（含所有步数）：\n{} 下的文件:\nmodel_*.pt \nmeta_*.json \noptim_*_rank*.pt",
                     dir.display()
                 );
                 ui.label(RichText::new(body).color(theme::MUTED).size(13.0));
                 ui.add_space(4.0);
-                ui.label(RichText::new("删掉就找不回来了").color(theme::ERR).size(13.0));
+                ui.label(RichText::new("删除后将无法恢复").color(theme::ERR).size(13.0));
                 if loaded_same {
                     ui.label(
                         RichText::new("这个模型正在对话面板里使用，建议先点「停止」")
@@ -796,10 +802,17 @@ impl App {
                 }
                 ui.add_space(10.0);
                 ui.horizontal(|ui| {
+                    let btn_w = 84.0;
+                    let used = btn_w * 2.0 + ui.spacing().item_spacing.x;
+                    ui.add_space((ui.available_width() - used).max(0.0));
                     if ui
                         .add(
-                            egui::Button::new(RichText::new("删除").color(theme::ERR))
-                                .min_size(egui::Vec2::new(76.0, 30.0)),
+                            egui::Button::new(
+                                RichText::new("删除").size(14.0).strong().color(theme::ON_ACCENT),
+                            )
+                            .fill(theme::ERR)
+                            .stroke(egui::Stroke::NONE)
+                            .min_size(egui::Vec2::new(btn_w, 30.0)),
                         )
                         .clicked()
                     {
@@ -807,8 +820,10 @@ impl App {
                     }
                     if ui
                         .add(
-                            egui::Button::new(RichText::new("取消").color(theme::MUTED))
-                                .min_size(egui::Vec2::new(76.0, 30.0)),
+                            egui::Button::new(RichText::new("取消").size(14.0).color(theme::MUTED))
+                                .fill(theme::CARD_ALT)
+                                .stroke(egui::Stroke::NONE)
+                                .min_size(egui::Vec2::new(btn_w, 30.0)),
                         )
                         .clicked()
                     {
@@ -1481,7 +1496,6 @@ impl App {
                 scroll.show(ui, |ui| {
                     match self.tab {
                         StageTab::Workspace => self.ui_tab_workspace(ui),
-                        StageTab::Data => self.ui_tab_data(ui),
                         StageTab::Tok => self.ui_tab_tok(ui),
                         StageTab::Base => self.ui_tab_base(ui),
                         StageTab::Eval => self.ui_tab_eval(ui),
@@ -1584,7 +1598,7 @@ mod ui_snapshot_tests {
         h.state_mut().tab = StageTab::Bench;
         save(&mut h, "ui_bench.png");
 
-        h.state_mut().tab = StageTab::Data;
+        h.state_mut().tab = StageTab::Workspace;
         h.state_mut().env_open = true;
         save(&mut h, "ui_env_open.png");
         h.state_mut().env_open = false;

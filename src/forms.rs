@@ -80,7 +80,10 @@ impl App {
 
     pub(crate) fn apply_env(&mut self) {
         if self.busy() {
-            self.line(theme::Level::Warn, "任务跑着的时候不能切目录，等它结束或点「停止」");
+            self.line(
+                theme::Level::Warn,
+                "任务跑着的时候不能切目录，等它结束或点「停止」",
+            );
             return;
         }
         let nc = env::norm_path(&self.project_draft);
@@ -139,13 +142,21 @@ impl App {
         if self.project_draft.trim() != applied.trim() && !self.busy() {
             theme::note(ui, "改了路径，未应用", theme::WARN);
         }
-        theme::note(ui, "工作区（数据与模型存放目录）在左侧「工作区」页配置", theme::MUTED);
+        theme::note(
+            ui,
+            "工作区（数据与模型存放目录）在左侧「工作区」页配置",
+            theme::MUTED,
+        );
 
         theme::sub_head(ui, "Python 与依赖");
         theme::text_row(ui, "python_custom", &mut self.params.python_custom);
         theme::combo_row(ui, "device", &mut self.params.device);
         theme::combo_row(ui, "uv_extra", &mut self.params.uv_extra);
-        theme::check_row(ui, "uv sync --group dev（开发依赖）", &mut self.params.dev_group);
+        theme::check_row(
+            ui,
+            "uv sync --group dev（开发依赖）",
+            &mut self.params.dev_group,
+        );
         theme::check_row(
             ui,
             "禁用 torch.compile（CPU / 无编译环境建议开启）",
@@ -210,7 +221,11 @@ impl App {
             } else {
                 "缺失（需先跑 tok_train）"
             },
-            if e.tokenizer_ok { theme::OK } else { theme::WARN },
+            if e.tokenizer_ok {
+                theme::OK
+            } else {
+                theme::WARN
+            },
         );
         kv(
             ui,
@@ -221,7 +236,10 @@ impl App {
         kv(
             ui,
             "checkpoints：",
-            &format!("base {} · sft {} · rl {} 个 tag", e.base_tags, e.sft_tags, e.rl_tags),
+            &format!(
+                "base {} · sft {} · rl {} 个 tag",
+                e.base_tags, e.sft_tags, e.rl_tags
+            ),
             if e.base_tags + e.sft_tags + e.rl_tags > 0 {
                 theme::OK
             } else {
@@ -233,73 +251,76 @@ impl App {
     /* ---------------- 工作区（第一个 tab：路径配置 + 数据导入） ---------------- */
 
     pub(crate) fn ui_tab_workspace(&mut self, ui: &mut egui::Ui) {
-        theme::card(ui, "0", "工作区目录（数据与模型的统一存放位置）", |ui| {
-            ui.label(
-                RichText::new(
-                    "选一个根目录（默认 ~/.cache/rustChat），下面 6 个子目录会自动创建。\n数据 / 词表 / 预训练 / 评估 / SFT / RL 的产物全部按类别存进对应子目录，其它标签页不再需要配置目录。",
-                )
+        theme::card(
+            ui,
+            "1",
+            "工作区目录（数据与模型的统一存放位置）",
+            |ui| {
+                ui.label(
+                RichText::new("选根目录（默认 ~/.cache/rustChat），自动创建 数据/词表/预训练/评估/SFT/RL子目录")
                 .size(13.0)
                 .color(theme::MUTED),
             );
-            ui.add_space(4.0);
-            let applied = self.base_dir.display().to_string();
-            let busy = self.busy();
-            let (picked, apply) = path_row(ui, &mut self.base_dir_draft, &applied, busy);
-            if let Some(p) = picked {
-                self.base_dir_draft = p.display().to_string();
-                self.apply_env();
-            } else if apply {
-                self.apply_env();
-            }
-            let dirty = self.base_dir_draft.trim() != self.base_dir.display().to_string().trim();
-            if self.busy() {
-                theme::note(ui, "任务跑完再切目录", theme::MUTED);
-            } else if dirty {
-                theme::note(ui, "改了路径，点「应用」生效", theme::WARN);
-            }
-
-            ui.add_space(8.0);
-            theme::sub_head(ui, "子目录（点「打开」在访达 / 资源管理器里查看）");
-            let bd = self.base_dir.clone();
-            let mut open_dir: Option<PathBuf> = None;
-            for (sub, desc) in env::WORKSPACE_DIRS {
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 6.0;
-                    ui.allocate_ui_with_layout(
-                        egui::Vec2::new(190.0, 20.0),
-                        egui::Layout::left_to_right(egui::Align::Center),
-                        |ui| {
-                            ui.label(RichText::new(sub).size(12.5).color(theme::TEXT));
-                        },
-                    );
-                    let w = (ui.available_width() - 56.0).max(80.0);
-                    ui.allocate_ui_with_layout(
-                        egui::Vec2::new(w, 20.0),
-                        egui::Layout::left_to_right(egui::Align::Center),
-                        |ui| {
-                            ui.label(RichText::new(desc).size(12.0).color(theme::MUTED));
-                        },
-                    );
-                    if ui
-                        .add(
-                            egui::Button::new(RichText::new("打开").color(theme::ACCENT))
-                                .min_size(egui::Vec2::new(48.0, 24.0)),
-                        )
-                        .clicked()
-                    {
-                        open_dir = Some(bd.join(sub));
-                    }
-                });
-            }
-            if let Some(p) = open_dir {
-                if let Err(msg) = env::open_dir(&p) {
-                    self.line(theme::Level::Err, &msg);
+                ui.add_space(4.0);
+                let applied = self.base_dir.display().to_string();
+                let busy = self.busy();
+                let (picked, apply) = path_row(ui, &mut self.base_dir_draft, &applied, busy);
+                if let Some(p) = picked {
+                    self.base_dir_draft = p.display().to_string();
+                    self.apply_env();
+                } else if apply {
+                    self.apply_env();
                 }
-            }
-        });
+                let dirty =
+                    self.base_dir_draft.trim() != self.base_dir.display().to_string().trim();
+                if self.busy() {
+                    theme::note(ui, "任务跑完再切目录", theme::MUTED);
+                } else if dirty {
+                    theme::note(ui, "改了路径，点「应用」生效", theme::WARN);
+                }
 
-        theme::card(ui, "1", "训练数据导入", |ui| {
-            ui.label(RichText::new("训练文件").size(13.0).color(theme::MUTED));
+                ui.add_space(8.0);
+                let bd = self.base_dir.clone();
+                let mut open_dir: Option<PathBuf> = None;
+                for (sub, desc) in env::WORKSPACE_DIRS {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 6.0;
+                        ui.allocate_ui_with_layout(
+                            egui::Vec2::new(190.0, 20.0),
+                            egui::Layout::left_to_right(egui::Align::Center),
+                            |ui| {
+                                ui.label(RichText::new(sub).size(12.5).color(theme::TEXT));
+                            },
+                        );
+                        let w = (ui.available_width() - 56.0).max(80.0);
+                        ui.allocate_ui_with_layout(
+                            egui::Vec2::new(w, 20.0),
+                            egui::Layout::left_to_right(egui::Align::Center),
+                            |ui| {
+                                ui.label(RichText::new(desc).size(12.0).color(theme::MUTED));
+                            },
+                        );
+                        if ui
+                            .add(
+                                egui::Button::new(RichText::new("打开").color(theme::ACCENT))
+                                    .min_size(egui::Vec2::new(48.0, 24.0)),
+                            )
+                            .clicked()
+                        {
+                            open_dir = Some(bd.join(sub));
+                        }
+                    });
+                }
+                if let Some(p) = open_dir {
+                    if let Err(msg) = env::open_dir(&p) {
+                        self.line(theme::Level::Err, &msg);
+                    }
+                }
+            },
+        );
+
+        theme::card(ui, "2", "训练数据导入", |ui| {
+            ui.label(RichText::new("① 训练文件").size(13.0).color(theme::MUTED));
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
                 ui.spacing_mut().button_padding = egui::Vec2::new(10.0, 4.0);
@@ -327,14 +348,14 @@ impl App {
                 });
             });
 
-            ui.label(RichText::new("线上链接").size(13.0).color(theme::MUTED));
+            ui.label(RichText::new("② 线上链接").size(13.0).color(theme::MUTED));
             let mut import_url_now = false;
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
                 ui.spacing_mut().button_padding = egui::Vec2::new(10.0, 4.0);
                 ui.add(
                     egui::TextEdit::singleline(&mut self.params.data.import_url)
-                        .hint_text("粘贴 http(s) 链接，如 raw.githubusercontent.com/…/三国演义.txt")
+                        .hint_text("粘贴 http(s) 文本链接")
                         .desired_width((ui.available_width() - 112.0).max(140.0))
                         .frame(theme::field_frame()),
                 );
@@ -357,34 +378,33 @@ impl App {
                 self.start_stage(Stage::DataImport);
             }
 
-            ui.label(RichText::new("训练文本").size(13.0).color(theme::MUTED));
+            ui.label(RichText::new("③ 训练文本").size(13.0).color(theme::MUTED));
             let line_h = ui.text_style_height(&egui::TextStyle::Body);
+            // 固定 4 行高：不管有没有内容都一样高；+18 = 输入框内边距 7×2 + 边框 1×2 + 2px 富余，
+            // 内容超出 4 行才出滚动条
+            let rows = 4usize;
             egui::ScrollArea::vertical()
                 .id_salt("paste_scroll")
-                .max_height(line_h * 8.0 + 32.0)
-                .auto_shrink([false, true])
+                .max_height(line_h * rows as f32 + 18.0)
+                .auto_shrink([false, false])
                 .show(ui, |ui| {
                     ui.add(
                         egui::TextEdit::multiline(&mut self.params.data.import_text)
-                            .hint_text("直接粘贴一段文本导入为新数据集…")
-                            .desired_rows(4)
+                            .hint_text("粘贴一段文本导入为新数据集…")
+                            .desired_rows(rows)
                             .desired_width(ui.available_width())
                             .frame(theme::field_frame()),
                     );
                 });
+            theme::note(ui, "命名：文件名/文本 + 6位内容hash", theme::MUTED);
             theme::note(
                 ui,
-                "命名：文件 = 文件名_内容sha256前6位；文本 = 文本_内容sha256前6位",
+                "线上链接：curl 下载到 downloads/ 再导入（优先于文件/文本）",
                 theme::MUTED,
             );
             theme::note(
                 ui,
-                "线上链接：用系统 curl 下载到工作区的 downloads/ 再导入（优先于训练文件/文本）",
-                theme::MUTED,
-            );
-            theme::note(
-                ui,
-                "导入成功后自动选中为新数据集（存进 datasets/）；想合并多份文本请先合成一个文件再导入",
+                "导入后自动选中新数据集（存进 datasets/）；多份文本请先合并再导入",
                 theme::MUTED,
             );
             ui.add_space(6.0);
@@ -394,12 +414,12 @@ impl App {
             if theme::primary(ui, "导入为数据集", !self.busy() && has_src).clicked() {
                 self.start_stage(Stage::DataImport);
             }
-            if !has_src {
-                theme::note(ui, "先选择训练文件、填线上链接或粘贴训练文本，按钮才会可用", theme::MUTED);
-            }
         });
 
-        theme::card(ui, "2", "环境与状态", |ui| {
+        // 数据 tab 已合并到工作区：放在「环境与状态」上面，逻辑不变
+        self.ui_tab_data(ui);
+
+        theme::card(ui, "4", "环境与状态", |ui| {
             let e = self.env_status.clone();
             let ok = |b: bool| if b { theme::OK } else { theme::ERR };
             let py_val = if e.python_path.is_empty() {
@@ -435,7 +455,11 @@ impl App {
                     ui,
                     "  ·  词表 ",
                     if e.tokenizer_ok { "就绪" } else { "缺失" },
-                    if e.tokenizer_ok { theme::OK } else { theme::WARN },
+                    if e.tokenizer_ok {
+                        theme::OK
+                    } else {
+                        theme::WARN
+                    },
                 );
                 ui.label(
                     RichText::new(format!(
@@ -495,7 +519,7 @@ impl App {
     /* ---------------- 数据 ---------------- */
 
     pub(crate) fn ui_tab_data(&mut self, ui: &mut egui::Ui) {
-        theme::card(ui, "1", "训练数据", |ui| {
+        theme::card(ui, "3", "选择数据", |ui| {
             // 数据集下拉（官方 ClimbMix + 自定义导入的）
             let selected_ds = self.params.data.dataset.clone();
             let sel_label = if selected_ds.trim().is_empty() {
@@ -523,8 +547,9 @@ impl App {
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 4.0;
                         let btn_w = 20.0;
-                        let name_w = (ui.available_width() - theme::scroll_reserve(ui) - btn_w - 4.0)
-                            .max(80.0);
+                        let name_w =
+                            (ui.available_width() - theme::scroll_reserve(ui) - btn_w - 4.0)
+                                .max(80.0);
                         let is_sel = selected_ds == d.name;
                         let picked = ui
                             .allocate_ui_with_layout(
@@ -546,11 +571,9 @@ impl App {
                         let del = ui
                             .add_enabled(
                                 !busy,
-                                egui::Button::new(
-                                    RichText::new("×").color(theme::ERR).size(15.0),
-                                )
-                                .frame(false)
-                                .min_size(egui::Vec2::new(btn_w, btn_w)),
+                                egui::Button::new(RichText::new("×").color(theme::ERR).size(15.0))
+                                    .frame(false)
+                                    .min_size(egui::Vec2::new(btn_w, btn_w)),
                             )
                             .on_hover_text("删除数据集（datasets 目录 + 对应词表）");
                         if del.clicked() {
@@ -625,11 +648,21 @@ impl App {
             }
 
             ui.add_space(4.0);
-            theme::int_row(ui, "data.num_files", &mut self.params.data.num_files, &mut self.num_drafts);
-            theme::int_row(ui, "data.num_workers", &mut self.params.data.num_workers, &mut self.num_drafts);
+            theme::int_row(
+                ui,
+                "data.num_files",
+                &mut self.params.data.num_files,
+                &mut self.num_drafts,
+            );
+            theme::int_row(
+                ui,
+                "data.num_workers",
+                &mut self.params.data.num_workers,
+                &mut self.num_drafts,
+            );
             theme::note(
                 ui,
-                "num-files = -1 会下载全量 6542 个训练分片（官方默认，很占磁盘）；客户端默认 8 供快速体验",
+                "num-files = -1 下载全量 6542 片（很占磁盘）；默认 8 供快速体验",
                 theme::MUTED,
             );
             ui.add_space(6.0);
@@ -638,11 +671,6 @@ impl App {
                 self.refresh_env();
                 self.start_stage(Stage::Data);
             }
-            theme::note(
-                ui,
-                "自定义训练文件 / 文本的导入在「工作区」页；这里负责下载官方 ClimbMix 数据、切换要使用的数据集",
-                theme::MUTED,
-            );
         });
     }
 
@@ -650,9 +678,24 @@ impl App {
 
     pub(crate) fn ui_tab_tok(&mut self, ui: &mut egui::Ui) {
         theme::card(ui, "2", "训练分词器 tok_train", |ui| {
-            theme::int_row(ui, "tok.max_chars", &mut self.params.tok.max_chars, &mut self.num_drafts);
-            theme::int_row(ui, "tok.doc_cap", &mut self.params.tok.doc_cap, &mut self.num_drafts);
-            theme::int_row(ui, "tok.vocab_size", &mut self.params.tok.vocab_size, &mut self.num_drafts);
+            theme::int_row(
+                ui,
+                "tok.max_chars",
+                &mut self.params.tok.max_chars,
+                &mut self.num_drafts,
+            );
+            theme::int_row(
+                ui,
+                "tok.doc_cap",
+                &mut self.params.tok.doc_cap,
+                &mut self.num_drafts,
+            );
+            theme::int_row(
+                ui,
+                "tok.vocab_size",
+                &mut self.params.tok.vocab_size,
+                &mut self.num_drafts,
+            );
             let out = format!(
                 "分词器输出：{}（当前数据集：{} · {}）",
                 env::tokenizer_dir_for(&self.base_dir, &self.params.data.dataset).display(),
@@ -661,7 +704,11 @@ impl App {
                 } else {
                     self.params.data.dataset.clone()
                 },
-                if self.env_status.tokenizer_ok { "已就绪" } else { "缺失" }
+                if self.env_status.tokenizer_ok {
+                    "已就绪"
+                } else {
+                    "缺失"
+                }
             );
             theme::note(
                 ui,
@@ -672,7 +719,11 @@ impl App {
                     theme::WARN
                 },
             );
-            theme::note(ui, "需要先准备当前数据集的分片；BPE 词表大小要与模型词表一致", theme::MUTED);
+            theme::note(
+                ui,
+                "需要先准备当前数据集的分片；BPE 词表大小要与模型词表一致",
+                theme::MUTED,
+            );
             ui.add_space(6.0);
             if theme::primary(ui, "训练分词器", !self.busy()).clicked() {
                 self.start_stage(Stage::TokTrain);
@@ -683,7 +734,11 @@ impl App {
             let st = format!(
                 "需要已有数据分片（当前 {} 个）和分词器（{}）",
                 self.env_status.shards,
-                if self.env_status.tokenizer_ok { "已就绪" } else { "缺失" }
+                if self.env_status.tokenizer_ok {
+                    "已就绪"
+                } else {
+                    "缺失"
+                }
             );
             theme::note(
                 ui,
@@ -694,7 +749,11 @@ impl App {
                     theme::WARN
                 },
             );
-            theme::note(ui, "tok_eval 没有命令行参数：评估分词器在验证集上的压缩与往返编解码表现", theme::MUTED);
+            theme::note(
+                ui,
+                "tok_eval 没有命令行参数：评估分词器在验证集上的压缩与往返编解码表现",
+                theme::MUTED,
+            );
             ui.add_space(6.0);
             if theme::primary(ui, "运行 tok_eval", !self.busy()).clicked() {
                 self.start_stage(Stage::TokEval);
@@ -707,12 +766,40 @@ impl App {
     pub(crate) fn ui_tab_base(&mut self, ui: &mut egui::Ui) {
         theme::card(ui, "4", "预训练 · 模型结构", |ui| {
             theme::text_row(ui, "base.model_tag", &mut self.params.base.model_tag);
-            theme::int_row(ui, "base.depth", &mut self.params.base.depth, &mut self.num_drafts);
-            theme::int_row(ui, "base.aspect_ratio", &mut self.params.base.aspect_ratio, &mut self.num_drafts);
-            theme::int_row(ui, "base.head_dim", &mut self.params.base.head_dim, &mut self.num_drafts);
-            theme::int_row(ui, "base.max_seq_len", &mut self.params.base.max_seq_len, &mut self.num_drafts);
-            theme::text_row(ui, "base.window_pattern", &mut self.params.base.window_pattern);
-            theme::check_row(ui, "fp8（需 H100+，CPU 自动忽略）", &mut self.params.base.fp8);
+            theme::int_row(
+                ui,
+                "base.depth",
+                &mut self.params.base.depth,
+                &mut self.num_drafts,
+            );
+            theme::int_row(
+                ui,
+                "base.aspect_ratio",
+                &mut self.params.base.aspect_ratio,
+                &mut self.num_drafts,
+            );
+            theme::int_row(
+                ui,
+                "base.head_dim",
+                &mut self.params.base.head_dim,
+                &mut self.num_drafts,
+            );
+            theme::int_row(
+                ui,
+                "base.max_seq_len",
+                &mut self.params.base.max_seq_len,
+                &mut self.num_drafts,
+            );
+            theme::text_row(
+                ui,
+                "base.window_pattern",
+                &mut self.params.base.window_pattern,
+            );
+            theme::check_row(
+                ui,
+                "fp8（需 H100+，CPU 自动忽略）",
+                &mut self.params.base.fp8,
+            );
             theme::combo_row(ui, "base.fp8_recipe", &mut self.params.base.fp8_recipe);
             theme::note(
                 ui,
@@ -723,22 +810,66 @@ impl App {
 
         theme::card(ui, "5", "预训练 · 训练预算与评估", |ui| {
             theme::text_row(ui, "base.run", &mut self.params.base.run);
-            theme::int_row(ui, "base.num_iterations", &mut self.params.base.num_iterations, &mut self.num_drafts);
+            theme::int_row(
+                ui,
+                "base.num_iterations",
+                &mut self.params.base.num_iterations,
+                &mut self.num_drafts,
+            );
             theme::float_row(ui, "base.target_flops", &mut self.params.base.target_flops);
-            theme::float_row(ui, "base.target_param_data_ratio", &mut self.params.base.target_param_data_ratio);
+            theme::float_row(
+                ui,
+                "base.target_param_data_ratio",
+                &mut self.params.base.target_param_data_ratio,
+            );
             theme::note(
                 ui,
                 "步数优先级：num-iterations > 0 优先；否则 target-flops；再否则 target-param-data-ratio",
                 theme::MUTED,
             );
-            theme::int_row(ui, "base.resume_from_step", &mut self.params.base.resume_from_step, &mut self.num_drafts);
+            theme::int_row(
+                ui,
+                "base.resume_from_step",
+                &mut self.params.base.resume_from_step,
+                &mut self.num_drafts,
+            );
             theme::sub_head(ui, "评估与保存（-1 = 关闭周期任务，最后一步仍会评估/保存）");
-            theme::int_row(ui, "base.eval_every", &mut self.params.base.eval_every, &mut self.num_drafts);
-            theme::int_row(ui, "base.eval_tokens", &mut self.params.base.eval_tokens, &mut self.num_drafts);
-            theme::int_row(ui, "base.core_metric_every", &mut self.params.base.core_metric_every, &mut self.num_drafts);
-            theme::int_row(ui, "base.core_metric_max_per_task", &mut self.params.base.core_metric_max_per_task, &mut self.num_drafts);
-            theme::int_row(ui, "base.sample_every", &mut self.params.base.sample_every, &mut self.num_drafts);
-            theme::int_row(ui, "base.save_every", &mut self.params.base.save_every, &mut self.num_drafts);
+            theme::int_row(
+                ui,
+                "base.eval_every",
+                &mut self.params.base.eval_every,
+                &mut self.num_drafts,
+            );
+            theme::int_row(
+                ui,
+                "base.eval_tokens",
+                &mut self.params.base.eval_tokens,
+                &mut self.num_drafts,
+            );
+            theme::int_row(
+                ui,
+                "base.core_metric_every",
+                &mut self.params.base.core_metric_every,
+                &mut self.num_drafts,
+            );
+            theme::int_row(
+                ui,
+                "base.core_metric_max_per_task",
+                &mut self.params.base.core_metric_max_per_task,
+                &mut self.num_drafts,
+            );
+            theme::int_row(
+                ui,
+                "base.sample_every",
+                &mut self.params.base.sample_every,
+                &mut self.num_drafts,
+            );
+            theme::int_row(
+                ui,
+                "base.save_every",
+                &mut self.params.base.save_every,
+                &mut self.num_drafts,
+            );
             theme::note(
                 ui,
                 "官方 core/sample 每 2000 步一次很耗时，客户端默认 -1 关闭；eval-tokens 默认 512（官方 41943040）",
@@ -747,16 +878,43 @@ impl App {
         });
 
         theme::card(ui, "6", "预训练 · 批次与优化", |ui| {
-            theme::int_row(ui, "base.device_batch_size", &mut self.params.base.device_batch_size, &mut self.num_drafts);
-            theme::int_row(ui, "base.total_batch_size", &mut self.params.base.total_batch_size, &mut self.num_drafts);
+            theme::int_row(
+                ui,
+                "base.device_batch_size",
+                &mut self.params.base.device_batch_size,
+                &mut self.num_drafts,
+            );
+            theme::int_row(
+                ui,
+                "base.total_batch_size",
+                &mut self.params.base.total_batch_size,
+                &mut self.num_drafts,
+            );
             theme::float_row(ui, "base.embedding_lr", &mut self.params.base.embedding_lr);
-            theme::float_row(ui, "base.unembedding_lr", &mut self.params.base.unembedding_lr);
+            theme::float_row(
+                ui,
+                "base.unembedding_lr",
+                &mut self.params.base.unembedding_lr,
+            );
             theme::float_row(ui, "base.weight_decay", &mut self.params.base.weight_decay);
             theme::float_row(ui, "base.matrix_lr", &mut self.params.base.matrix_lr);
             theme::float_row(ui, "base.scalar_lr", &mut self.params.base.scalar_lr);
-            theme::int_row(ui, "base.warmup_steps", &mut self.params.base.warmup_steps, &mut self.num_drafts);
-            theme::slider_row(ui, "base.warmdown_ratio", &mut self.params.base.warmdown_ratio);
-            theme::slider_row(ui, "base.final_lr_frac", &mut self.params.base.final_lr_frac);
+            theme::int_row(
+                ui,
+                "base.warmup_steps",
+                &mut self.params.base.warmup_steps,
+                &mut self.num_drafts,
+            );
+            theme::slider_row(
+                ui,
+                "base.warmdown_ratio",
+                &mut self.params.base.warmdown_ratio,
+            );
+            theme::slider_row(
+                ui,
+                "base.final_lr_frac",
+                &mut self.params.base.final_lr_frac,
+            );
             theme::note(
                 ui,
                 "checkpoint 存入工作区的 base_checkpoints/<model-tag 或 d{depth}>/；total-batch-size 必须是 device-batch-size × max-seq-len 的整数倍",
@@ -789,10 +947,30 @@ impl App {
                 &mut self.params.eval.do_sample,
             );
             theme::text_row(ui, "eval.model_tag", &mut self.params.eval.model_tag);
-            theme::int_row(ui, "eval.step", &mut self.params.eval.step, &mut self.num_drafts);
-            theme::int_row(ui, "eval.max_per_task", &mut self.params.eval.max_per_task, &mut self.num_drafts);
-            theme::int_row(ui, "eval.device_batch_size", &mut self.params.eval.device_batch_size, &mut self.num_drafts);
-            theme::int_row(ui, "eval.split_tokens", &mut self.params.eval.split_tokens, &mut self.num_drafts);
+            theme::int_row(
+                ui,
+                "eval.step",
+                &mut self.params.eval.step,
+                &mut self.num_drafts,
+            );
+            theme::int_row(
+                ui,
+                "eval.max_per_task",
+                &mut self.params.eval.max_per_task,
+                &mut self.num_drafts,
+            );
+            theme::int_row(
+                ui,
+                "eval.device_batch_size",
+                &mut self.params.eval.device_batch_size,
+                &mut self.num_drafts,
+            );
+            theme::int_row(
+                ui,
+                "eval.split_tokens",
+                &mut self.params.eval.split_tokens,
+                &mut self.num_drafts,
+            );
             theme::note(
                 ui,
                 "bpb 在 train / val 上各评估 split-tokens 个 token；core 的 CSV 写到 <缓存>\\base_eval\\",
@@ -811,18 +989,53 @@ impl App {
         theme::card(ui, "8", "SFT · 模型与数据", |ui| {
             theme::text_row(ui, "sft.run", &mut self.params.sft.run);
             theme::text_row(ui, "sft.model_tag", &mut self.params.sft.model_tag);
-            theme::int_row(ui, "sft.model_step", &mut self.params.sft.model_step, &mut self.num_drafts);
+            theme::int_row(
+                ui,
+                "sft.model_step",
+                &mut self.params.sft.model_step,
+                &mut self.num_drafts,
+            );
             theme::check_row(
                 ui,
                 "load-optimizer（加载 base 优化器动量）",
                 &mut self.params.sft.load_optimizer,
             );
-            theme::int_row(ui, "sft.num_iterations", &mut self.params.sft.num_iterations, &mut self.num_drafts);
-            theme::int_row(ui, "sft.max_seq_len", &mut self.params.sft.max_seq_len, &mut self.num_drafts);
-            theme::int_row(ui, "sft.device_batch_size", &mut self.params.sft.device_batch_size, &mut self.num_drafts);
-            theme::int_row(ui, "sft.total_batch_size", &mut self.params.sft.total_batch_size, &mut self.num_drafts);
-            theme::int_row(ui, "sft.mmlu_epochs", &mut self.params.sft.mmlu_epochs, &mut self.num_drafts);
-            theme::int_row(ui, "sft.gsm8k_epochs", &mut self.params.sft.gsm8k_epochs, &mut self.num_drafts);
+            theme::int_row(
+                ui,
+                "sft.num_iterations",
+                &mut self.params.sft.num_iterations,
+                &mut self.num_drafts,
+            );
+            theme::int_row(
+                ui,
+                "sft.max_seq_len",
+                &mut self.params.sft.max_seq_len,
+                &mut self.num_drafts,
+            );
+            theme::int_row(
+                ui,
+                "sft.device_batch_size",
+                &mut self.params.sft.device_batch_size,
+                &mut self.num_drafts,
+            );
+            theme::int_row(
+                ui,
+                "sft.total_batch_size",
+                &mut self.params.sft.total_batch_size,
+                &mut self.num_drafts,
+            );
+            theme::int_row(
+                ui,
+                "sft.mmlu_epochs",
+                &mut self.params.sft.mmlu_epochs,
+                &mut self.num_drafts,
+            );
+            theme::int_row(
+                ui,
+                "sft.gsm8k_epochs",
+                &mut self.params.sft.gsm8k_epochs,
+                &mut self.num_drafts,
+            );
             theme::note(
                 ui,
                 "从 base checkpoint 加载，保存到 chatsft_checkpoints/<tag 或 d{depth}>",
@@ -833,19 +1046,52 @@ impl App {
         theme::card(ui, "9", "SFT · 优化与评估", |ui| {
             theme::sub_head(ui, "学习率（0 = 继承预训练）");
             theme::float_row(ui, "sft.embedding_lr", &mut self.params.sft.embedding_lr);
-            theme::float_row(ui, "sft.unembedding_lr", &mut self.params.sft.unembedding_lr);
+            theme::float_row(
+                ui,
+                "sft.unembedding_lr",
+                &mut self.params.sft.unembedding_lr,
+            );
             theme::float_row(ui, "sft.matrix_lr", &mut self.params.sft.matrix_lr);
             theme::sub_head(ui, "学习率调度");
             theme::float_row(ui, "sft.init_lr_frac", &mut self.params.sft.init_lr_frac);
             theme::slider_row(ui, "sft.warmup_ratio", &mut self.params.sft.warmup_ratio);
-            theme::slider_row(ui, "sft.warmdown_ratio", &mut self.params.sft.warmdown_ratio);
+            theme::slider_row(
+                ui,
+                "sft.warmdown_ratio",
+                &mut self.params.sft.warmdown_ratio,
+            );
             theme::slider_row(ui, "sft.final_lr_frac", &mut self.params.sft.final_lr_frac);
             theme::sub_head(ui, "评估");
-            theme::int_row(ui, "sft.eval_every", &mut self.params.sft.eval_every, &mut self.num_drafts);
-            theme::int_row(ui, "sft.eval_tokens", &mut self.params.sft.eval_tokens, &mut self.num_drafts);
-            theme::int_row(ui, "sft.chatcore_every", &mut self.params.sft.chatcore_every, &mut self.num_drafts);
-            theme::int_row(ui, "sft.chatcore_max_cat", &mut self.params.sft.chatcore_max_cat, &mut self.num_drafts);
-            theme::int_row(ui, "sft.chatcore_max_sample", &mut self.params.sft.chatcore_max_sample, &mut self.num_drafts);
+            theme::int_row(
+                ui,
+                "sft.eval_every",
+                &mut self.params.sft.eval_every,
+                &mut self.num_drafts,
+            );
+            theme::int_row(
+                ui,
+                "sft.eval_tokens",
+                &mut self.params.sft.eval_tokens,
+                &mut self.num_drafts,
+            );
+            theme::int_row(
+                ui,
+                "sft.chatcore_every",
+                &mut self.params.sft.chatcore_every,
+                &mut self.num_drafts,
+            );
+            theme::int_row(
+                ui,
+                "sft.chatcore_max_cat",
+                &mut self.params.sft.chatcore_max_cat,
+                &mut self.num_drafts,
+            );
+            theme::int_row(
+                ui,
+                "sft.chatcore_max_sample",
+                &mut self.params.sft.chatcore_max_sample,
+                &mut self.num_drafts,
+            );
             theme::note(
                 ui,
                 "num-iterations 按 micro-batch 计数；eval-every / chatcore-every 填 -1 关闭周期评估",
@@ -864,14 +1110,49 @@ impl App {
         theme::card(ui, "10", "RL · 采样与训练", |ui| {
             theme::text_row(ui, "rl.run", &mut self.params.rl.run);
             theme::text_row(ui, "rl.model_tag", &mut self.params.rl.model_tag);
-            theme::int_row(ui, "rl.model_step", &mut self.params.rl.model_step, &mut self.num_drafts);
-            theme::int_row(ui, "rl.num_epochs", &mut self.params.rl.num_epochs, &mut self.num_drafts);
-            theme::int_row(ui, "rl.device_batch_size", &mut self.params.rl.device_batch_size, &mut self.num_drafts);
-            theme::int_row(ui, "rl.examples_per_step", &mut self.params.rl.examples_per_step, &mut self.num_drafts);
-            theme::int_row(ui, "rl.num_samples", &mut self.params.rl.num_samples, &mut self.num_drafts);
-            theme::int_row(ui, "rl.max_new_tokens", &mut self.params.rl.max_new_tokens, &mut self.num_drafts);
+            theme::int_row(
+                ui,
+                "rl.model_step",
+                &mut self.params.rl.model_step,
+                &mut self.num_drafts,
+            );
+            theme::int_row(
+                ui,
+                "rl.num_epochs",
+                &mut self.params.rl.num_epochs,
+                &mut self.num_drafts,
+            );
+            theme::int_row(
+                ui,
+                "rl.device_batch_size",
+                &mut self.params.rl.device_batch_size,
+                &mut self.num_drafts,
+            );
+            theme::int_row(
+                ui,
+                "rl.examples_per_step",
+                &mut self.params.rl.examples_per_step,
+                &mut self.num_drafts,
+            );
+            theme::int_row(
+                ui,
+                "rl.num_samples",
+                &mut self.params.rl.num_samples,
+                &mut self.num_drafts,
+            );
+            theme::int_row(
+                ui,
+                "rl.max_new_tokens",
+                &mut self.params.rl.max_new_tokens,
+                &mut self.num_drafts,
+            );
             theme::float_row(ui, "rl.temperature", &mut self.params.rl.temperature);
-            theme::int_row(ui, "rl.top_k", &mut self.params.rl.top_k, &mut self.num_drafts);
+            theme::int_row(
+                ui,
+                "rl.top_k",
+                &mut self.params.rl.top_k,
+                &mut self.num_drafts,
+            );
         });
 
         theme::card(ui, "11", "RL · 优化与保存", |ui| {
@@ -880,9 +1161,24 @@ impl App {
             theme::float_row(ui, "rl.matrix_lr", &mut self.params.rl.matrix_lr);
             theme::float_row(ui, "rl.weight_decay", &mut self.params.rl.weight_decay);
             theme::float_row(ui, "rl.init_lr_frac", &mut self.params.rl.init_lr_frac);
-            theme::int_row(ui, "rl.eval_every", &mut self.params.rl.eval_every, &mut self.num_drafts);
-            theme::int_row(ui, "rl.eval_examples", &mut self.params.rl.eval_examples, &mut self.num_drafts);
-            theme::int_row(ui, "rl.save_every", &mut self.params.rl.save_every, &mut self.num_drafts);
+            theme::int_row(
+                ui,
+                "rl.eval_every",
+                &mut self.params.rl.eval_every,
+                &mut self.num_drafts,
+            );
+            theme::int_row(
+                ui,
+                "rl.eval_examples",
+                &mut self.params.rl.eval_examples,
+                &mut self.num_drafts,
+            );
+            theme::int_row(
+                ui,
+                "rl.save_every",
+                &mut self.params.rl.save_every,
+                &mut self.num_drafts,
+            );
             theme::note(
                 ui,
                 "输入 sft checkpoint，输出 chatrl_checkpoints/<tag 或 d{depth}>；num-samples 需是 device-batch-size 的整数倍",
@@ -900,15 +1196,57 @@ impl App {
     pub(crate) fn ui_tab_chat_eval(&mut self, ui: &mut egui::Ui) {
         theme::card(ui, "12", "对话评估 chat_eval", |ui| {
             theme::combo_row(ui, "chat_eval.source", &mut self.params.chat_eval.source);
-            theme::text_row(ui, "chat_eval.task_name", &mut self.params.chat_eval.task_name);
-            theme::float_row(ui, "chat_eval.temperature", &mut self.params.chat_eval.temperature);
-            theme::int_row(ui, "chat_eval.max_new_tokens", &mut self.params.chat_eval.max_new_tokens, &mut self.num_drafts);
-            theme::int_row(ui, "chat_eval.num_samples", &mut self.params.chat_eval.num_samples, &mut self.num_drafts);
-            theme::int_row(ui, "chat_eval.top_k", &mut self.params.chat_eval.top_k, &mut self.num_drafts);
-            theme::int_row(ui, "chat_eval.batch_size", &mut self.params.chat_eval.batch_size, &mut self.num_drafts);
-            theme::text_row(ui, "chat_eval.model_tag", &mut self.params.chat_eval.model_tag);
-            theme::int_row(ui, "chat_eval.step", &mut self.params.chat_eval.step, &mut self.num_drafts);
-            theme::int_row(ui, "chat_eval.max_problems", &mut self.params.chat_eval.max_problems, &mut self.num_drafts);
+            theme::text_row(
+                ui,
+                "chat_eval.task_name",
+                &mut self.params.chat_eval.task_name,
+            );
+            theme::float_row(
+                ui,
+                "chat_eval.temperature",
+                &mut self.params.chat_eval.temperature,
+            );
+            theme::int_row(
+                ui,
+                "chat_eval.max_new_tokens",
+                &mut self.params.chat_eval.max_new_tokens,
+                &mut self.num_drafts,
+            );
+            theme::int_row(
+                ui,
+                "chat_eval.num_samples",
+                &mut self.params.chat_eval.num_samples,
+                &mut self.num_drafts,
+            );
+            theme::int_row(
+                ui,
+                "chat_eval.top_k",
+                &mut self.params.chat_eval.top_k,
+                &mut self.num_drafts,
+            );
+            theme::int_row(
+                ui,
+                "chat_eval.batch_size",
+                &mut self.params.chat_eval.batch_size,
+                &mut self.num_drafts,
+            );
+            theme::text_row(
+                ui,
+                "chat_eval.model_tag",
+                &mut self.params.chat_eval.model_tag,
+            );
+            theme::int_row(
+                ui,
+                "chat_eval.step",
+                &mut self.params.chat_eval.step,
+                &mut self.num_drafts,
+            );
+            theme::int_row(
+                ui,
+                "chat_eval.max_problems",
+                &mut self.params.chat_eval.max_problems,
+                &mut self.num_drafts,
+            );
             theme::note(
                 ui,
                 "可选任务：ARC-Easy | ARC-Challenge | MMLU | GSM8K | HumanEval；max-problems <= 0 表示全部",
@@ -932,9 +1270,24 @@ impl App {
             );
             theme::combo_row(ui, "bench.source", &mut self.params.bench.source);
             theme::text_row(ui, "bench.model_tag", &mut self.params.bench.model_tag);
-            theme::int_row(ui, "bench.step", &mut self.params.bench.step, &mut self.num_drafts);
-            theme::int_row(ui, "bench.prompt_tokens", &mut self.params.bench.prompt_tokens, &mut self.num_drafts);
-            theme::int_row(ui, "bench.decode_tokens", &mut self.params.bench.decode_tokens, &mut self.num_drafts);
+            theme::int_row(
+                ui,
+                "bench.step",
+                &mut self.params.bench.step,
+                &mut self.num_drafts,
+            );
+            theme::int_row(
+                ui,
+                "bench.prompt_tokens",
+                &mut self.params.bench.prompt_tokens,
+                &mut self.num_drafts,
+            );
+            theme::int_row(
+                ui,
+                "bench.decode_tokens",
+                &mut self.params.bench.decode_tokens,
+                &mut self.num_drafts,
+            );
             theme::text_row(ui, "bench.batch_sizes", &mut self.params.bench.batch_sizes);
             theme::float_row(ui, "bench.temperature", &mut self.params.bench.temperature);
             theme::note(
